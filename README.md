@@ -1,13 +1,18 @@
 # VK Teams Emoji
 
-Custom emoji reactions for `https://webim.lesta.group/`.
+Custom emoji for `https://webim.lesta.group`.
 
-## Files
+## Layout
 
-- `manifest.json`
-- `content.js` — `😀` button in `.im-quick-menu-block`,
-  picker, `reaction/add` via `https://u.lesta.group`
-- `icon48.png` / `icon128.png`
+- `chromium/` — `manifest.json` + `content.js`
+- `firefox/` — `manifest.json` (`gecko.id`) + `content.js`
+- `icon48.png` / `icon128.png` — shared, referenced via `../`
 
-Edit `E` in `content.js` to change emojis.
-Load unpacked at `chrome://extensions/`.
+`content.js` is identical in both dirs — no build step.
+
+## Load
+
+- Chromium: `chrome://extensions` → Developer mode → Load unpacked → `chromium/`
+- Firefox: `about:debugging#/runtime/this-firefox` → Load Temporary Add-on → `firefox/manifest.json`; for permanent install sign via AMO (`gecko.id` already set)
+
+Edit `E` in both `content.js` copies to change emojis.
