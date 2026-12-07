@@ -7,15 +7,27 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   const OVERSCAN = 3;
   const clock = { name: 'Frequently used', icon: '' };
   const shortcuts = { name: 'Quick reactions', icon: '◉' };
+  const reactions = { name: 'Reactions', icon: '✅' };
+  // Curated set for the Reactions category: marks, signs and the usual reaction emoji.
+  // Entries missing from the bundled catalog are skipped.
+  const REACTION_SET = [
+    '👍', '👎', '❤️', '🔥', '🎉', '👏', '🙏', '💯', '✅', '☑️', '✔️', '❌', '❎', '➕', '➖', '❓', '❗', '‼️',
+    '⭐', '🚀', '👀', '🤔', '😂', '🤣', '😭', '🤝', '💪', '🙌', '😍', '🥰', '🤯', '😱', '💔', '🤡',
+    '🫡', '🫶', '👌', '💩',
+  ];
+  // Category icons that differ from the group's first emoji.
+  const GROUP_ICONS = { Symbols: '🔣' };
   // Telegram-style quick filters shown inside the search field: [emoji, tooltip, query].
   const FILTERS = [
     ['❤️', 'Love', 'heart'], ['👍', 'Like', 'thumbs up'], ['👎', 'Disapproval', 'thumbs down'],
     ['🎉', 'Celebrate', 'party'], ['😄', 'Happy', 'smiling'], ['😢', 'Sad', 'cry'],
   ];
   const SKIN_TONES = /[\u{1F3FB}-\u{1F3FF}]/gu;
+  const HAS_SKIN_TONE = /[\u{1F3FB}-\u{1F3FF}]/u;
   const normalize = (text) => text.toLowerCase().replace(/\uFE0F/g, '').replace(/[\s:_-]+/g, ' ').trim();
   let groups;
   let byEmoji;
+  let curated;
   let fontLoad;
   let mountSheet;
 
@@ -33,6 +45,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (mountSheet) return mountSheet;
     mountSheet = new CSSStyleSheet();
     mountSheet.replaceSync(`
+      .search { margin-bottom: 2px; }
       .search input { min-width: 0; }
       .chips { display: flex; flex: none; align-items: center; gap: 1px; }
       .chip {
@@ -48,15 +61,9 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         opacity: .7;
       }
       .chip:hover, .chip[aria-pressed="true"] { filter: none; opacity: 1; }
-      .group-title {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        padding-block: 4px;
-        background: var(--surface);
-        font-weight: 600;
-        text-align: center;
-      }
+      .categories { margin-top: 4px; scrollbar-width: none; }
+      .categories::-webkit-scrollbar { display: none; }
+      .group-title { padding-block: 6px 4px; font-weight: 600; text-align: center; }
     `);
     return mountSheet;
   }
@@ -92,8 +99,12 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       }
       const name = key === 'Component' ? 'Skin tones & hair' : key;
       const note = key === 'Component' ? 'These are standalone modifiers. For complete emoji with skin tones or hair styles, browse People & Body.' : '';
-      return { name, entries, icon: entries[0]?.emoji ?? '•', note };
+      // Browsing hides skin-tone variants so lists are not rows of one emoji in five colors;
+      // searching still finds them. The standalone modifiers in Component stay visible.
+      const browse = key === 'Component' ? entries : entries.filter(({ emoji }) => !HAS_SKIN_TONE.test(emoji));
+      return { name, entries, browse, icon: GROUP_ICONS[key] ?? entries[0]?.emoji ?? '•', note, tab: key !== 'Component' };
     });
+    curated = REACTION_SET.map((emoji) => byEmoji.get(emoji)).filter(Boolean);
   }
 
   function withCatalog(prefix) {
@@ -156,7 +167,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       chips.append(item);
       return [item, query];
     });
-    const links = new Map((showHistory ? [clock, shortcuts, ...groups] : groups).map((category) => {
+    const links = new Map((showHistory ? [clock, shortcuts, reactions, ...groups] : [reactions, ...groups]).map((category) => {
       const item = button(category.icon, category.name);
       if (category === clock) {
         item.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>';
@@ -170,6 +181,12 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       categories.append(item);
       return [category, item];
     }));
+    // Let a vertical mouse wheel scroll the (scrollbar-less) category strip sideways.
+    categories.addEventListener('wheel', (event) => {
+      if (!event.deltaY || event.deltaX) return;
+      categories.scrollLeft += event.deltaY;
+      event.preventDefault();
+    }, { passive: false });
 
     function paintSelection(item) {
       if (isSelected) item.setAttribute('aria-pressed', String(isSelected(item.dataset.emoji)));
@@ -282,25 +299,34 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       const words = query.split(' ');
       const seen = new Set();
       sections = [];
-      function add(category, name, candidates, note = '', keepEmpty = false) {
+      // A section with track = false is a curated view: it neither hides nor consumes emoji
+      // that also belong to their regular groups.
+      function add(category, name, candidates, note = '', keepEmpty = false, track = true) {
         const entries = candidates.filter((item) => {
-          if (seen.has(item.emoji) || (query && query !== item.glyph && !words.every((word) => item.terms.includes(` ${word}`)))) return false;
-          seen.add(item.emoji);
+          if ((track && seen.has(item.emoji)) || (query && query !== item.glyph && !words.every((word) => item.terms.includes(` ${word}`)))) return false;
+          if (track) seen.add(item.emoji);
           return true;
         });
         if (entries.length || keepEmpty) sections.push(makeSection(category, name, entries, note));
       }
       if (showHistory) add(clock, clock.name, frequent, frequent.length ? '' : 'Reactions you use will appear here.', !query);
       if (pack.entries.length) add(shortcuts, pack.name, pack.entries);
+      if (pack.full && !query) add(reactions, reactions.name, curated, '', false, false);
       if (pack.full) {
-        for (const group of groups) add(group, group.name, group.entries, group.note);
+        for (const group of groups) {
+          const hidden = !query && group.browse.length < group.entries.length;
+          const note = group.note || (hidden ? 'Skin tone variants appear in search, for example “wave”.' : '');
+          add(group, group.name, query ? group.entries : group.browse, note);
+        }
       }
       const navigable = new Set(sections.map(({ category }) => category));
       for (const [category, item] of links) {
-        item.hidden = (!pack.full && category !== clock && category !== shortcuts) || (category === shortcuts && !pack.entries.length);
+        item.hidden = (!pack.full && category !== clock && category !== shortcuts) || (category === shortcuts && !pack.entries.length) || category.tab === false;
         item.disabled = !navigable.has(category);
         item.setAttribute('aria-pressed', 'false');
       }
+      // While searching, the category strip is hidden so results get the full height.
+      categories.hidden = Boolean(query);
       chips.hidden = !pack.full;
       for (const [item, filter] of filters) item.setAttribute('aria-pressed', String(normalize(search.value) === filter));
       active = undefined;
