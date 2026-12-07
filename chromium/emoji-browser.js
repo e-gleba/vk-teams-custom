@@ -5,6 +5,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   const ROW_HEIGHT = 38;
   const MIN_CELL_WIDTH = 38;
   const OVERSCAN = 3;
+  // Scrolling past this many pixels collapses the search bar into its compact hint form.
+  const COLLAPSE_AT = 16;
   const clock = { name: 'Frequently used', icon: '' };
   const shortcuts = { name: 'Quick reactions', icon: '◉' };
   // Category icons that differ from the group's first emoji.
@@ -62,7 +64,6 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (mountSheet) return mountSheet;
     mountSheet = new CSSStyleSheet();
     mountSheet.replaceSync(`
-      .search { margin-bottom: 6px; }
       .search input { min-width: 0; }
       .chips { display: flex; flex: none; align-items: center; gap: 1px; }
       .chip {
@@ -78,6 +79,13 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         opacity: .7;
       }
       .chip:hover, .chip[aria-pressed="true"] { filter: none; opacity: 1; }
+      /* Collapsed (scrolled) search bar: the field shrinks away, leaving the magnifier and the hint
+         buttons spread across the bar. Height is unchanged, so the list below never jumps.
+         Focusing the bar (a click on it) expands it again. */
+      .search[data-collapsed] input { flex: 0 0 0; width: 0; padding: 0; opacity: 0; }
+      .search[data-collapsed] .chips { flex: 1; justify-content: space-around; }
+      .search[data-collapsed]:focus-within input { flex: 1; width: auto; padding: 4px 8px; opacity: 1; }
+      .search[data-collapsed]:focus-within .chips { flex: none; justify-content: flex-start; }
       .categories { scrollbar-width: none; }
       .categories::-webkit-scrollbar { display: none; }
       .group-title { padding-block: 6px 4px; font-weight: 600; text-align: center; }
@@ -144,19 +152,18 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (shadow.adoptedStyleSheets && !shadow.adoptedStyleSheets.includes(sheet)) {
       shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sheet];
     }
-    // The category strip stays pinned on top; the search bar is the first item of the scrolling
-    // list, so it scrolls out of view as you move down and gives the emoji the full height.
     root.innerHTML = `
       <div class="categories" role="group" aria-label="Jump to emoji section"></div>
+      <label class="search">
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
+        <span class="chips" role="group" aria-label="Quick filters"></span>
+      </label>
       <div class="emoji-scroll">
-        <label class="search">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-          <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
-          <span class="chips" role="group" aria-label="Quick filters"></span>
-        </label>
         <div class="results"></div>
         <p class="empty hint" role="status" hidden>No emoji found.</p>
       </div>`;
+    const bar = root.querySelector('.search');
     const search = root.querySelector('input');
     const chips = root.querySelector('.chips');
     const categories = root.querySelector('.categories');
@@ -194,8 +201,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       item.addEventListener('click', () => {
         const target = sections.find((section) => section.category === category);
         if (!target) return;
-        // The first section jumps to the very top (search bar visible); others put their title at the top.
-        scroll.scrollTop = target === sections[0] ? 0 : target.element.offsetTop;
+        scroll.scrollTop = target.element.offsetTop - scroll.firstElementChild.offsetTop;
         renderViewport();
       });
       categories.append(item);
@@ -313,6 +319,11 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       });
     }
 
+    // Collapse the search bar while the list is scrolled down. Typed text keeps it expanded.
+    function syncBar() {
+      bar.toggleAttribute('data-collapsed', scroll.scrollTop > COLLAPSE_AT && !search.value);
+    }
+
     function render() {
       // Filter groups need the full catalog; a limited preset has no filter buttons.
       if (!pack.full) filter = undefined;
@@ -355,6 +366,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       results.replaceChildren(...sections.map(({ element }) => element), spacer);
       columns = 0;
       scroll.scrollTop = 0;
+      syncBar();
       renderViewport();
     }
 
@@ -367,7 +379,10 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       filter = undefined;
       render();
     });
-    scroll.addEventListener('scroll', scheduleViewport, { passive: true });
+    scroll.addEventListener('scroll', () => {
+      syncBar();
+      scheduleViewport();
+    }, { passive: true });
     const observer = new ResizeObserver(scheduleViewport);
     observer.observe(scroll);
 
