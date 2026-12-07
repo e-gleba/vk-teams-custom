@@ -1,5 +1,9 @@
 # VK Teams Custom Emoji
 
+<p align="center">
+  <img src=".github/assets/preview.png" alt="VK Teams Custom Emoji picker preview" width="380" />
+</p>
+
 An extension that lets you react with the full emoji catalog or a custom list in [VK Teams](https://webim.lesta.group/). Both browser editions work without a build step, dependencies, or a background worker.
 
 ## Install or update
