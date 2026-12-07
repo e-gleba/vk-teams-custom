@@ -99,19 +99,25 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     mountSheet = new CSSStyleSheet();
     mountSheet.replaceSync(`
       .search { margin-bottom: 6px; }
-      .search input { flex: 1 0 120px; min-width: 0; }
-      /* The hint row takes whatever width the field leaves and scrolls sideways beyond that, so the
-         last visible button is usually half cut off, which shows there is more to swipe to. */
-      .chips {
+      /* Telegram-style bar: the magnifier stays in place, while the field and the hint buttons form
+         one strip that swipes sideways together. "Search emoji" slides out to the left as the hints
+         slide in, and the button at the right edge is cut off to show there is more. */
+      .search-strip {
         display: flex;
-        flex: 0 1 auto;
+        flex: 1;
         align-items: center;
         gap: 1px;
         min-width: 0;
-        overflow: auto hidden;
+        overflow-x: auto;
+        overflow-y: hidden;
+        overscroll-behavior-x: contain;
         scrollbar-width: none;
       }
-      .chips::-webkit-scrollbar { display: none; }
+      .search-strip::-webkit-scrollbar { display: none; }
+      .search-strip input { flex: none; width: 104px; }
+      /* While typing (or without hints) the field takes the whole strip. */
+      .search-strip[data-query] input { flex: 1; width: auto; }
+      .chips { display: flex; flex: none; align-items: center; gap: 1px; }
       .chip {
         flex: none;
         width: 30px;
@@ -200,13 +206,16 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       <div class="emoji-scroll">
         <label class="search">
           <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-          <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
-          <span class="chips" role="group" aria-label="Quick filters"></span>
+          <span class="search-strip">
+            <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
+            <span class="chips" role="group" aria-label="Quick filters"></span>
+          </span>
         </label>
         <div class="results"></div>
         <p class="empty hint" role="status" hidden>No emoji found.</p>
       </div>`;
     const search = root.querySelector('input');
+    const strip = root.querySelector('.search-strip');
     const chips = root.querySelector('.chips');
     const categories = root.querySelector('.categories');
     const scroll = root.querySelector('.emoji-scroll');
@@ -230,7 +239,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         filter = filter === group ? undefined : group;
         search.value = '';
         render();
-        search.focus();
+        // Keep the strip where the user swiped it instead of scrolling back to the field.
+        search.focus({ preventScroll: true });
       });
       chips.append(item);
       return [item, group];
@@ -251,15 +261,15 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       return [category, item];
     }));
     // Let a vertical mouse wheel scroll a scrollbar-less strip sideways.
-    function wheelSideways(strip) {
-      strip.addEventListener('wheel', (event) => {
+    function wheelSideways(row) {
+      row.addEventListener('wheel', (event) => {
         if (!event.deltaY || event.deltaX) return;
-        strip.scrollLeft += event.deltaY;
+        row.scrollLeft += event.deltaY;
         event.preventDefault();
       }, { passive: false });
     }
     wheelSideways(categories);
-    wheelSideways(chips);
+    wheelSideways(strip);
 
     function paintSelection(item) {
       if (isSelected) item.setAttribute('aria-pressed', String(isSelected(item.dataset.emoji)));
@@ -366,14 +376,14 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       });
     }
 
-    // Keep the active hint button inside the visible part of the scrollable hint row.
+    // Keep the active hint button inside the visible part of the swipeable strip.
     function revealActiveHint() {
       const pressed = filterButtons.find(([, group]) => group === filter)?.[0];
       if (!pressed || chips.hidden) return;
-      const area = chips.getBoundingClientRect();
+      const area = strip.getBoundingClientRect();
       const rect = pressed.getBoundingClientRect();
-      if (rect.left < area.left) chips.scrollLeft += rect.left - area.left;
-      else if (rect.right > area.right) chips.scrollLeft += rect.right - area.right;
+      if (rect.left < area.left) strip.scrollLeft += rect.left - area.left;
+      else if (rect.right > area.right) strip.scrollLeft += rect.right - area.right;
     }
 
     function render() {
@@ -412,6 +422,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       // Hint buttons give way to the text while typing, so the input keeps the full width.
       // They stay visible when the field is empty, including while a filter group is active.
       chips.hidden = !pack.full || Boolean(query);
+      strip.toggleAttribute('data-query', chips.hidden);
+      if (chips.hidden) strip.scrollLeft = 0;
       for (const [item, group] of filterButtons) item.setAttribute('aria-pressed', String(filter === group));
       active = undefined;
       empty.hidden = sections.length > 0;
