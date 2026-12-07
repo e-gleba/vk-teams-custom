@@ -343,7 +343,9 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       }
       // While searching or filtering, the category strip is hidden so results get the full height.
       categories.hidden = Boolean(query) || Boolean(filter);
-      chips.hidden = !pack.full;
+      // Filter buttons give way to the text while typing, so the input keeps the full width.
+      // They stay visible when the field is empty, including while a filter group is active.
+      chips.hidden = !pack.full || Boolean(query);
       for (const [item, group] of filterButtons) item.setAttribute('aria-pressed', String(filter === group));
       active = undefined;
       empty.hidden = sections.length > 0;
