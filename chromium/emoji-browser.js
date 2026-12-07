@@ -7,15 +7,66 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   const OVERSCAN = 3;
   const clock = { name: 'Frequently used', icon: '' };
   const shortcuts = { name: 'Quick reactions', icon: '◉' };
+  // Extra search keywords, in the spirit of Telegram's per-emoji keyword lists: several
+  // short mnemonics per emoji on top of the Unicode name. Matching is by word prefix.
   const aliases = new Map([
-    ['👍', 'thumbsup like'], ['👎', 'thumbsdown dislike'], ['❤️', 'love'],
-    ['🤬', 'swear cursing angry'], ['😮', 'wow surprised'], ['🤣', 'rofl lol'],
-    ['😂', 'joy lol'], ['🔥', 'lit'], ['💩', 'poop'], ['🙏', 'pray thanks'],
+    ['👍', 'thumbsup like +1 yes ok approve good'], ['👎', 'thumbsdown dislike -1 no disapproval bad'],
+    ['❤️', 'love heart like'], ['🤬', 'swear cursing angry'], ['😮', 'wow surprised'],
+    ['🤣', 'rofl lol lmao'], ['😂', 'joy lol lmao laugh'], ['🔥', 'fire lit hot'],
+    ['💩', 'poop shit'], ['🙏', 'pray thanks please'], ['💯', '100 hundred perfect score'],
+    ['🎉', 'party tada celebrate congrats'], ['🎊', 'party celebrate confetti'],
+    ['😭', 'sob cry sad'], ['😢', 'cry sad tear'], ['👏', 'clap applause bravo'],
+    ['🙌', 'hooray praise celebrate'], ['🤝', 'deal agreement handshake'],
+    ['👀', 'look eyes watching'], ['✅', 'check done yes ok'], ['❌', 'cross no wrong x'],
+    ['🚀', 'rocket launch ship'], ['💀', 'dead skull rip'], ['🤡', 'clown fool'],
+    ['😎', 'cool sunglasses'], ['🤔', 'think thinking hmm'], ['😍', 'love heart eyes'],
+    ['😘', 'kiss love'], ['👌', 'ok okay perfect'], ['💪', 'strong muscle power'],
+    ['⭐', 'star favorite'], ['💡', 'idea bulb'], ['⚠️', 'warning caution'],
+    ['🐛', 'bug'], ['✨', 'sparkles magic new'], ['💔', 'broken heart sad'],
   ]);
+  // Telegram-style quick filters shown inside the search field: [emoji, tooltip, query].
+  const FILTERS = [
+    ['❤️', 'Love', 'heart'], ['👍', 'Like', 'thumbs up'], ['👎', 'Disapproval', 'thumbs down'],
+    ['🎉', 'Celebrate', 'party'], ['😄', 'Happy', 'smiling'], ['😢', 'Sad', 'cry'],
+  ];
   const normalize = (text) => text.toLowerCase().replace(/\uFE0F/g, '').replace(/[\s:_-]+/g, ' ').trim();
   let groups;
   let byEmoji;
   let fontLoad;
+  let mountSheet;
+
+  // Injected from here (not from the host stylesheet) so the catalog is self-contained.
+  function mountStyles() {
+    if (mountSheet) return mountSheet;
+    mountSheet = new CSSStyleSheet();
+    mountSheet.replaceSync(`
+      .search input { min-width: 0; }
+      .chips { display: flex; flex: none; align-items: center; gap: 1px; }
+      .chip {
+        width: 30px;
+        height: 30px;
+        min-height: 30px;
+        padding: 0;
+        border-color: transparent;
+        border-radius: 50%;
+        background: transparent;
+        font: 16px/1 var(--emoji-font);
+        filter: grayscale(1);
+        opacity: .7;
+      }
+      .chip:hover, .chip[aria-pressed="true"] { filter: none; opacity: 1; }
+      .group-title {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        padding-block: 4px;
+        background: var(--surface);
+        font-weight: 600;
+        text-align: center;
+      }
+    `);
+    return mountSheet;
+  }
 
   function loadFont() {
     if (!fontLoad) {
@@ -31,7 +82,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
 
   function entry(emoji, name = emoji) {
     const label = normalize(name);
-    return { emoji, name, glyph: normalize(emoji), terms: `${label} ${label.replaceAll(' ', '')} ${aliases.get(emoji) ?? ''}` };
+    // Leading space lets a query word match at the start of any term (word-prefix match).
+    return { emoji, name, glyph: normalize(emoji), terms: ` ${label} ${label.replaceAll(' ', '')} ${aliases.get(emoji) ?? ''}` };
   }
 
   function index() {
@@ -69,10 +121,16 @@ globalThis.VK_TEAMS_EMOJI = (() => {
 
   function mount(root, { onPick, isSelected, label, showHistory = false }) {
     index();
+    const shadow = root.getRootNode();
+    const sheet = mountStyles();
+    if (shadow.adoptedStyleSheets && !shadow.adoptedStyleSheets.includes(sheet)) {
+      shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sheet];
+    }
     root.innerHTML = `
       <label class="search">
         <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
         <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
+        <span class="chips" role="group" aria-label="Quick filters"></span>
       </label>
       <div class="categories" role="group" aria-label="Jump to emoji section"></div>
       <div class="emoji-scroll">
@@ -80,6 +138,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         <p class="empty hint" role="status" hidden>No emoji found.</p>
       </div>`;
     const search = root.querySelector('input');
+    const chips = root.querySelector('.chips');
     const categories = root.querySelector('.categories');
     const scroll = root.querySelector('.emoji-scroll');
     const results = root.querySelector('.results');
@@ -93,6 +152,17 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     let active;
     const spacer = document.createElement('div');
     spacer.setAttribute('aria-hidden', 'true');
+    const filters = FILTERS.map(([glyph, name, query]) => {
+      const item = button(glyph, name);
+      item.className = 'chip';
+      item.addEventListener('click', () => {
+        search.value = normalize(search.value) === query ? '' : query;
+        render();
+        search.focus();
+      });
+      chips.append(item);
+      return [item, query];
+    });
     const links = new Map((showHistory ? [clock, shortcuts, ...groups] : groups).map((category) => {
       const item = button(category.icon, category.name);
       if (category === clock) {
@@ -221,7 +291,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       sections = [];
       function add(category, name, candidates, note = '', keepEmpty = false) {
         const entries = candidates.filter((item) => {
-          if (seen.has(item.emoji) || (query && query !== item.glyph && !words.every((word) => item.terms.includes(word)))) return false;
+          if (seen.has(item.emoji) || (query && query !== item.glyph && !words.every((word) => item.terms.includes(` ${word}`)))) return false;
           seen.add(item.emoji);
           return true;
         });
@@ -238,6 +308,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         item.disabled = !navigable.has(category);
         item.setAttribute('aria-pressed', 'false');
       }
+      chips.hidden = !pack.full;
+      for (const [item, filter] of filters) item.setAttribute('aria-pressed', String(normalize(search.value) === filter));
       active = undefined;
       empty.hidden = sections.length > 0;
       results.replaceChildren(...sections.map(({ element }) => element), spacer);
