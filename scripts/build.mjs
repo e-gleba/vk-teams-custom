@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Zero-dependency builder for Chromium & Firefox extension targets from single src/ + manifests/.
 // Usage:
-//   node scripts/build.mjs [--check] [--pack] [--watch] [--tag vX.Y.Z] [--target chromium|firefox]
+//   node scripts/build.mjs [--check] [--lint] [--pack] [--watch] [--tag vX.Y.Z] [--target chromium|firefox]
 import { execFileSync } from 'node:child_process';
 import {
   copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync,
@@ -17,10 +17,11 @@ const DIST = join(ROOT, 'dist');
 const ALL_TARGETS = ['chromium', 'firefox'];
 
 function parseArgs(argv) {
-  const opts = { check: false, pack: false, watch: false, tag: null, targets: ALL_TARGETS };
+  const opts = { check: false, lint: false, pack: false, watch: false, tag: null, targets: ALL_TARGETS };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--check') opts.check = true;
+    else if (arg === '--lint') opts.lint = true;
     else if (arg === '--pack') opts.pack = true;
     else if (arg === '--watch') opts.watch = true;
     else if (arg === '--tag') {
@@ -36,7 +37,7 @@ function parseArgs(argv) {
       }
       opts.targets = [val];
     } else if (arg === '-h' || arg === '--help') {
-      console.log('Usage: node scripts/build.mjs [--check] [--pack] [--watch] [--tag vX.Y.Z] [--target chromium|firefox]');
+      console.log('Usage: node scripts/build.mjs [--check] [--lint] [--pack] [--watch] [--tag vX.Y.Z] [--target chromium|firefox]');
       process.exit(0);
     } else {
       throw new Error(`Unknown argument: ${arg}`);
@@ -97,6 +98,9 @@ function validateTarget(target, outDir, manifest) {
     if (!bss?.gecko?.id || !bss?.gecko_android) {
       throw new Error('firefox manifest must declare browser_specific_settings.gecko.id and gecko_android');
     }
+    if (!Array.isArray(bss.gecko.data_collection_permissions?.required)) {
+      throw new Error('firefox manifest must declare browser_specific_settings.gecko.data_collection_permissions.required');
+    }
   }
   for (const rel of collectManifestFiles(manifest)) {
     if (!existsSync(join(outDir, rel))) {
@@ -155,6 +159,16 @@ function packTarget(target, outDir, tag) {
   return artifacts;
 }
 
+function runWebExtLint(firefoxDir) {
+  const args = ['lint', '--warnings-as-errors', '-s', firefoxDir];
+  try {
+    execFileSync(process.platform === 'win32' ? 'web-ext.cmd' : 'web-ext', args, { stdio: 'inherit' });
+  } catch (err) {
+    if (err?.code !== 'ENOENT') throw err;
+    execFileSync(process.platform === 'win32' ? 'npx.cmd' : 'npx', ['--yes', 'web-ext', ...args], { stdio: 'inherit' });
+  }
+}
+
 function runBuild(opts) {
   const started = Date.now();
   if (opts.check) checkSyntax();
@@ -163,7 +177,11 @@ function runBuild(opts) {
   for (const target of opts.targets) {
     const { outDir, version } = buildTarget(target, opts);
     const artifacts = opts.pack ? packTarget(target, outDir, opts.tag) : [];
-    built.push({ target, version, artifacts });
+    built.push({ target, outDir, version, artifacts });
+  }
+  if (opts.lint) {
+    const ff = built.find((b) => b.target === 'firefox');
+    if (ff) runWebExtLint(ff.outDir);
   }
   const ms = Date.now() - started;
   const summary = built.map(({ target, version, artifacts }) => (

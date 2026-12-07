@@ -63,9 +63,10 @@ On first install (or whenever no servers are configured), the **Setup** window o
 ## Development
 
 ```sh
-node scripts/build.mjs --watch         # Auto-rebuild dist/chromium/ and dist/firefox/ on save
-node scripts/build.mjs --check         # Validate JS syntax, manifests, and file references
-node scripts/build.mjs --check --pack  # Build + package .zip and .xpi into dist/
+node scripts/build.mjs --watch                # Auto-rebuild dist/chromium/ and dist/firefox/ on save
+node scripts/build.mjs --check                # Validate JS syntax, manifests, and file references
+node scripts/build.mjs --check --lint         # Also run Mozilla web-ext lint (--warnings-as-errors)
+node scripts/build.mjs --check --pack --lint  # Full CI verification + .zip and .xpi packaging
 ```
 
 For live auto-reloading Firefox dev without clicking Reload, you can optionally use Mozilla's [`web-ext`](https://extensionworkshop.com/documentation/develop/getting-started-with-web-ext/):
@@ -82,6 +83,7 @@ npx web-ext run -s dist/firefox
 - **Visible preset — 6 shortcuts (Beta):** Optionally customize the 6 shortcuts attached to a message under **Settings → Presets** (built-in default: 👍 👎 ❤️ 🤬 😮 🤣).
 - **Automatic CLDR cache:** Fetches English and Russian CLDR search keywords (and future Unicode additions) from [`emojibase-data`](https://emojibase.dev/docs/datasets/) via jsDelivr (with unpkg fallback) on first load and caches locally. Manage updates under **Settings → Emoji data**.
 - **VK Workspace theme & diagnostics:** Automatically adapts to VK Teams' light or dark/black appearance, inherits the page font, shows errors inline at the top of the picker (no corner toasts), and provides a copyable **Settings → Debug log**.
+- **Privacy & AMO-clean verification:** Collects **zero personal data** (`data_collection_permissions: ["none"]`), requests host access only for VK Teams servers you explicitly connect, avoids dynamic `innerHTML` injection, and passes Mozilla's `web-ext lint --warnings-as-errors` in CI with 0 errors and 0 warnings.
 
 > [!WARNING]
 > **Visible preset (6 shortcuts) is in beta:**

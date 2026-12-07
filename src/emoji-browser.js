@@ -8,13 +8,30 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   const ROW_HEIGHT = 38;
   const MIN_CELL_WIDTH = 38;
   const OVERSCAN = 3;
+  const SVG_NS = 'http://www.w3.org/2000/svg';
   const clock = { name: 'Frequently used', icon: '' };
   const shortcuts = { name: 'Quick reactions', icon: '' };
   const searchGroup = { name: 'Search results', icon: '' };
-  const iconSvg = (body) => `<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`;
-  const CLOCK_SVG = iconSvg('<circle cx="10" cy="10" r="7.2"/><path d="M10 6v4.2l2.6 1.6"/>');
-  const STAR_SVG = iconSvg('<path d="m10 3.2 2.1 4.4 4.8.7-3.5 3.4.8 4.8L10 14.2 5.8 16.5l.8-4.8-3.5-3.4 4.8-.7z"/>');
-  const REMOVE_X_SVG = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>';
+  function createSvg(shapes, { viewBox = '0 0 20 20', strokeWidth = '1.65' } = {}) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('viewBox', viewBox);
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', strokeWidth);
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    for (const [tag, attrs] of shapes) {
+      const el = document.createElementNS(SVG_NS, tag);
+      for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+      svg.append(el);
+    }
+    return svg;
+  }
+  const CLOCK_SHAPES = [['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M10 6v4.2l2.6 1.6' }]];
+  const STAR_SHAPES = [['path', { d: 'm10 3.2 2.1 4.4 4.8.7-3.5 3.4.8 4.8L10 14.2 5.8 16.5l.8-4.8-3.5-3.4 4.8-.7z' }]];
+  const REMOVE_X_SHAPES = [['path', { d: 'M5.5 5.5l9 9M14.5 5.5l-9 9' }]];
+  const DOT = (cx, cy, r = '.75') => ['circle', { cx, cy, r, fill: 'currentColor', stroke: 'none' }];
 
   // Top workplace (Slack/Teams/VK Teams) + Unicode Consortium frequency baseline.
   const POPULAR_LIST = [
@@ -93,65 +110,65 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   ];
   const CATEGORY_RANK = new Map(CATEGORY_ORDER.map((name, i) => [name, i]));
 
-  // Search quick-filter groups in Telegram order: [abstract SVG body, name, emoji list].
+  // Search quick-filter groups in Telegram order: [SVG shapes, name, emoji list].
   const FILTERS = [
-    ['<path d="M10 16.5s-6-3.7-6-8a3.4 3.4 0 0 1 6-2.2A3.4 3.4 0 0 1 16 8.5c0 4.3-6 8-6 8z"/>', 'Love', [
+    [[['path', { d: 'M10 16.5s-6-3.7-6-8a3.4 3.4 0 0 1 6-2.2A3.4 3.4 0 0 1 16 8.5c0 4.3-6 8-6 8z' }]], 'Love', [
       '❤️', '💖', '😍', '🥰', '🫶', '💕', '😘', '💗', '💓', '💞', '💘', '💝', '❣️', '🧡', '💛', '💚',
       '💙', '💜', '🤎', '🖤', '🤍', '🩷', '🩵', '🩶', '💟', '😻', '💋',
     ]],
-    ['<path d="M6.5 9.5v7H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm0 0 2.6-5.3a1.4 1.4 0 0 1 2.6.8l-.5 3.5h4.2a1.4 1.4 0 0 1 1.4 1.7l-.9 4.8a1.6 1.6 0 0 1-1.6 1.5H6.5"/>', 'Positive', [
+    [[['path', { d: 'M6.5 9.5v7H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm0 0 2.6-5.3a1.4 1.4 0 0 1 2.6.8l-.5 3.5h4.2a1.4 1.4 0 0 1 1.4 1.7l-.9 4.8a1.6 1.6 0 0 1-1.6 1.5H6.5' }]], 'Positive', [
       '👍', '✅', '👀', '👌', '👏', '🙌', '🙏', '🔥', '🚀', '💯', '💪', '🤝', '✔️', '☑️', '⭐', '🌟',
       '✨', '🏆', '🥇', '🎯', '🫡', '😎', '🤩', '🆗', '🆒', '➕',
     ]],
-    ['<path d="M6.5 10.5v-7H4a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1zm0 0 2.6 5.3a1.4 1.4 0 0 0 2.6-.8l-.5-3.5h4.2a1.4 1.4 0 0 0 1.4-1.7l-.9-4.8a1.6 1.6 0 0 0-1.6-1.5H6.5"/>', 'Negative', [
+    [[['path', { d: 'M6.5 10.5v-7H4a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1zm0 0 2.6 5.3a1.4 1.4 0 0 0 2.6-.8l-.5-3.5h4.2a1.4 1.4 0 0 0 1.4-1.7l-.9-4.8a1.6 1.6 0 0 0-1.6-1.5H6.5' }]], 'Negative', [
       '👎', '❌', '⚠️', '🚫', '🛑', '⛔', '😠', '😡', '🤬', '💩', '🤡', '🤮', '🤢', '🙄', '😒', '🙅', '❎', '✖️', '➖', '👿',
     ]],
-    ['<path d="M4.2 15.8 7.5 6.8l5.7 5.7-9 3.3z"/><path d="M6.4 10.1 9.9 13.6M11.6 5.4l1.2-1.8M14.6 8.4l1.8-1.2M15.4 11.8l1.6.4M9.4 4.2l-.3-1.4"/>', 'Celebrate', [
+    [[['path', { d: 'M4.2 15.8 7.5 6.8l5.7 5.7-9 3.3z' }], ['path', { d: 'M6.4 10.1 9.9 13.6M11.6 5.4l1.2-1.8M14.6 8.4l1.8-1.2M15.4 11.8l1.6.4M9.4 4.2l-.3-1.4' }]], 'Celebrate', [
       '🎉', '🚀', '🥳', '🔥', '👏', '🏆', '✨', '💯', '🙌', '🎊', '🥇', '🤩', '🥂', '🍾', '🎈', '🎁', '🎆', '🎇',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M6.6 11h6.8a3.4 3.4 0 0 1-6.8 0z"/><circle cx="7.6" cy="8.1" r=".75" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.1" r=".75" fill="currentColor" stroke="none"/>', 'Happy', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M6.6 11h6.8a3.4 3.4 0 0 1-6.8 0z' }], DOT('7.6', '8.1'), DOT('12.4', '8.1')], 'Happy', [
       '😊', '😀', '😄', '😁', '😅', '😉', '🙂', '🥰', '😍', '🤩', '🥳', '😎', '🤗', '😇', '😃', '😆', '😋', '😌',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M7.6 13.3a2.6 2.6 0 0 1 4.8 0M6.4 7.4l1.8-.8M13.6 7.4l-1.8-.8"/><circle cx="7.7" cy="9.4" r=".75" fill="currentColor" stroke="none"/><circle cx="12.3" cy="9.4" r=".75" fill="currentColor" stroke="none"/>', 'Scared', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M7.6 13.3a2.6 2.6 0 0 1 4.8 0M6.4 7.4l1.8-.8M13.6 7.4l-1.8-.8' }], DOT('7.7', '9.4'), DOT('12.3', '9.4')], 'Scared', [
       '😨', '😱', '😰', '😬', '🥶', '🫣', '👻', '😳', '🫨', '🙀', '😧', '😦',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M7.2 13.4c.8-1 1.7-1.5 2.8-1.5s2 .5 2.8 1.5"/><circle cx="7.6" cy="8.2" r=".7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.2" r=".7" fill="currentColor" stroke="none"/>', 'Sad', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M7.2 13.4c.8-1 1.7-1.5 2.8-1.5s2 .5 2.8 1.5' }], DOT('7.6', '8.2', '.7'), DOT('12.4', '8.2', '.7')], 'Sad', [
       '😭', '😢', '🥺', '🥹', '💔', '😔', '😞', '😥', '😰', '😟', '🙁', '☹️', '😩', '😫', '😓', '😿', '😖', '😣', '😪',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M7.3 13.4c.8-.9 1.7-1.3 2.7-1.3s1.9.4 2.7 1.3M6.8 7.5l2.2 1.2M13.2 7.5 11 8.7"/>', 'Angry', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M7.3 13.4c.8-.9 1.7-1.3 2.7-1.3s1.9.4 2.7 1.3M6.8 7.5l2.2 1.2M13.2 7.5 11 8.7' }]], 'Angry', [
       '😡', '🤬', '😠', '😤', '💢', '🤯', '👿', '😈', '😾',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M7.2 12.6h5.6"/><circle cx="7.6" cy="8.3" r=".75" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.3" r=".75" fill="currentColor" stroke="none"/>', 'Neutral', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M7.2 12.6h5.6' }], DOT('7.6', '8.3'), DOT('12.4', '8.3')], 'Neutral', [
       '😐', '😑', '😶', '🫤', '🙄', '😒', '🤨', '🫥', '🫠', '🤐', '🤫', '😬',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M8.4 8a1.7 1.7 0 1 1 2.7 1.4c-.7.5-1.1.9-1.1 1.7"/><circle cx="10" cy="13.8" r=".75" fill="currentColor" stroke="none"/>', 'Thinking', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M8.4 8a1.7 1.7 0 1 1 2.7 1.4c-.7.5-1.1.9-1.1 1.7' }], DOT('10', '13.8')], 'Thinking', [
       '🤔', '👀', '❓', '🧐', '🤨', '🤷', '🤦', '🧠', '💭', '🫣',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M6.7 10.8h6.6a3.3 3.3 0 0 1-6.6 0zM6.8 8.3l1.3-.9 1.1.9m1.6 0 1.1-.9 1.3.9"/>', 'Funny', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['path', { d: 'M6.7 10.8h6.6a3.3 3.3 0 0 1-6.6 0zM6.8 8.3l1.3-.9 1.1.9m1.6 0 1.1-.9 1.3.9' }]], 'Funny', [
       '😂', '🤣', '😅', '😆', '😜', '🤪', '🤭', '🙃', '😏', '😹', '😝', '🤡', '💀',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><circle cx="10" cy="12.8" r="1.5"/><circle cx="7.6" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8" r=".7" fill="currentColor" stroke="none"/>', 'Surprised', [
+    [[['circle', { cx: '10', cy: '10', r: '7.2' }], ['circle', { cx: '10', cy: '12.8', r: '1.5' }], DOT('7.6', '8', '.7'), DOT('12.4', '8', '.7')], 'Surprised', [
       '😮', '🤯', '😲', '😱', '😳', '😯', '😨', '🫢', '🙀', '😧', '😦',
     ]],
-    ['<path d="M10 15.8V6.2c0-1.2-1.5-1.7-2.2-.7L4.4 11c-.4.7-.1 1.6.6 2zm0 0V6.2c0-1.2 1.5-1.7 2.2-.7l3.4 5.5c.4.7.1 1.6-.6 2z"/>', 'Thanks', [
+    [[['path', { d: 'M10 15.8V6.2c0-1.2-1.5-1.7-2.2-.7L4.4 11c-.4.7-.1 1.6.6 2zm0 0V6.2c0-1.2 1.5-1.7 2.2-.7l3.4 5.5c.4.7.1 1.6-.6 2z' }]], 'Thanks', [
       '🙏', '🤝', '🫶', '❤️', '👏', '🙌', '🫡', '😊', '🥰', '💐', '🌹',
     ]],
-    ['<path d="M2.5 8.5h15M4 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5M11.2 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5"/>', 'Cool', [
+    [[['path', { d: 'M2.5 8.5h15M4 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5M11.2 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5' }]], 'Cool', [
       '😎', '🔥', '💪', '🫡', '🤙', '😏', '🤠', '🤓', '🥸', '🕶️', '🆒',
     ]],
-    ['<rect x="3.2" y="6.2" width="13.6" height="10" rx="2"/><path d="M7.2 6.2V4.8a1.2 1.2 0 0 1 1.2-1.2h3.2a1.2 1.2 0 0 1 1.2 1.2v1.4M3.2 10.4h13.6"/>', 'Work', [
+    [[['rect', { x: '3.2', y: '6.2', width: '13.6', height: '10', rx: '2' }], ['path', { d: 'M7.2 6.2V4.8a1.2 1.2 0 0 1 1.2-1.2h3.2a1.2 1.2 0 0 1 1.2 1.2v1.4M3.2 10.4h13.6' }]], 'Work', [
       '👀', '✅', '📌', '💡', '💻', '📝', '📅', '⏰', '🔧', '🐛', '📊', '📈', '📎', '📧', '🔒', '💼', '🗂️', '✏️', '🧾',
     ]],
-    ['<path d="M15.4 12.2A6.2 6.2 0 0 1 7.8 4.6a6.4 6.4 0 1 0 7.6 7.6z"/>', 'Tired', [
+    [[['path', { d: 'M15.4 12.2A6.2 6.2 0 0 1 7.8 4.6a6.4 6.4 0 1 0 7.6 7.6z' }]], 'Tired', [
       '😴', '🥱', '😮‍💨', '💤', '😩', '😫', '😪', '😵‍💫', '😓', '🤤', '🫩',
     ]],
-    ['<rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M10 6.8v6.4M6.8 10h6.4"/>', 'Sick', [
+    [[['rect', { x: '3.5', y: '3.5', width: '13', height: '13', rx: '3' }], ['path', { d: 'M10 6.8v6.4M6.8 10h6.4' }]], 'Sick', [
       '🤒', '🤕', '😷', '🤢', '🤮', '🤧', '🥵', '🥶', '🥴', '😵', '💊',
     ]],
-    ['<path d="M4.5 15.8 10 3.8l5.5 12a12 12 0 0 1-11 0z"/><circle cx="9.2" cy="11" r=".8" fill="currentColor" stroke="none"/><circle cx="11.4" cy="13.2" r=".8" fill="currentColor" stroke="none"/>', 'Food', [
+    [[['path', { d: 'M4.5 15.8 10 3.8l5.5 12a12 12 0 0 1-11 0z' }], DOT('9.2', '11', '.8'), DOT('11.4', '13.2', '.8')], 'Food', [
       '☕', '🍕', '🍔', '🍺', '🎂', '🍰', '🍜', '🍣', '🍟', '🍫', '🍪', '🍩', '🍷', '🍎', '🍓', '🌭',
     ]],
-    ['<circle cx="6.2" cy="7.4" r="1.3"/><circle cx="10" cy="5.8" r="1.3"/><circle cx="13.8" cy="7.4" r="1.3"/><path d="M6.4 13.6c0-2 1.6-3.6 3.6-3.6s3.6 1.6 3.6 3.6c0 1.4-1.2 2.2-2.4 2-.8-.1-1.6-.1-2.4 0-1.2.2-2.4-.6-2.4-2z"/>', 'Animals', [
+    [[['circle', { cx: '6.2', cy: '7.4', r: '1.3' }], ['circle', { cx: '10', cy: '5.8', r: '1.3' }], ['circle', { cx: '13.8', cy: '7.4', r: '1.3' }], ['path', { d: 'M6.4 13.6c0-2 1.6-3.6 3.6-3.6s3.6 1.6 3.6 3.6c0 1.4-1.2 2.2-2.4 2-.8-.1-1.6-.1-2.4 0-1.2.2-2.4-.6-2.4-2z' }]], 'Animals', [
       '🐱', '🐶', '🦊', '🐻', '🐛', '🦄', '🐸', '🐼', '🦁', '🐧', '🙈', '🐵', '🐨', '🐹', '🐭', '🐢',
     ]],
   ];
@@ -584,14 +601,18 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     const spacer = document.createElement('div');
     spacer.setAttribute('aria-hidden', 'true');
 
-    const filterButtons = FILTERS.map(([svgBody, name, list]) => {
+    const clockIcon = createSvg(CLOCK_SHAPES);
+    const starIcon = createSvg(STAR_SHAPES);
+    const removeXIcon = createSvg(REMOVE_X_SHAPES, { strokeWidth: '2.4' });
+
+    const filterButtons = FILTERS.map(([shapes, name, list]) => {
       const group = { name, list };
       const item = document.createElement('button');
       item.type = 'button';
       item.className = 'chip';
       item.title = name;
       item.setAttribute('aria-label', name);
-      item.innerHTML = iconSvg(svgBody);
+      item.append(createSvg(shapes));
       item.addEventListener('click', (event) => {
         event.preventDefault();
         filter = filter === group ? undefined : group;
@@ -608,8 +629,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       categories.replaceChildren();
       for (const category of (showHistory ? [clock, shortcuts, ...groups] : groups)) {
         const item = button(category.icon, category.name);
-        if (category === clock) item.innerHTML = CLOCK_SVG;
-        else if (category === shortcuts) item.innerHTML = STAR_SVG;
+        if (category === clock) item.replaceChildren(clockIcon.cloneNode(true));
+        else if (category === shortcuts) item.replaceChildren(starIcon.cloneNode(true));
         item.addEventListener('click', () => {
           const target = sections.find((section) => section.category === category);
           if (!target) return;
@@ -641,7 +662,14 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         const label = `Remove ${glyph} reaction`;
         item.title = label;
         item.setAttribute('aria-label', label);
-        item.innerHTML = `<span class="glyph">${glyph}</span><span class="remove-x" aria-hidden="true">${REMOVE_X_SVG}</span>`;
+        const glyphSpan = document.createElement('span');
+        glyphSpan.className = 'glyph';
+        glyphSpan.textContent = glyph;
+        const xSpan = document.createElement('span');
+        xSpan.className = 'remove-x';
+        xSpan.setAttribute('aria-hidden', 'true');
+        xSpan.append(removeXIcon.cloneNode(true));
+        item.replaceChildren(glyphSpan, xSpan);
       } else if (item.firstElementChild) {
         const baseLabel = byEmoji.get(glyph)?.name ?? glyph;
         item.textContent = glyph;

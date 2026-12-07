@@ -37,7 +37,7 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::tag $TAG already exists"; exit 1
           fi
-          node scripts/build.mjs --check
+          node scripts/build.mjs --check --lint
 
       - name: Create tag
         run: |
