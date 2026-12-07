@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "VK Teams Custom Emoji",
+  "version": "2.7.0",
+  "description": "Custom emoji reactions for VK Teams (webim.lesta.group)",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "vk-teams-custom-emoji@vk-teams-custom",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": ["storage"],
+  "host_permissions": ["https://webim.lesta.group/*", "https://u.lesta.group/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://webim.lesta.group/*"],
+      "js": ["reactions.js", "emoji-data.js", "emoji-browser.js", "chat-picker.js", "content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    { "resources": ["Noto-COLRv1.woff2"], "matches": ["https://webim.lesta.group/*"] }
+  ],
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
