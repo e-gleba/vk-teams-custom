@@ -301,26 +301,26 @@
     <section id="detected-card" class="card" hidden>
       <div class="row">
         <div class="head-row">
-          <h2>Open tabs detected</h2>
+          <h2>Suggested VK Teams tabs</h2>
           <span id="detected-badge" class="badge accent">0</span>
         </div>
         <button id="rescan" class="ghost" type="button" title="Rescan open tabs">↻ Rescan</button>
       </div>
       <div id="suggested-tabs" class="list"></div>
-      <details id="other-tabs-box" hidden>
-        <summary id="other-tabs-summary">Other open tabs</summary>
-        <div id="other-tabs" class="list" style="margin-top:8px"></div>
-      </details>
     </section>
 
     <section class="card">
-      <h2>Add server manually</h2>
+      <h2>Add server</h2>
       <form id="add-form" class="card" style="padding:0;border:0;background:transparent">
         <div class="input-row">
           <input id="web-url" type="text" placeholder="https://webim.company.com" autocomplete="url" spellcheck="false" required>
           <button id="connect" class="primary" type="submit">Connect</button>
         </div>
         <p id="derived-hint" class="muted">Paste your VK Teams web address — API URL and version are auto-detected.</p>
+        <details id="other-tabs-box" hidden>
+          <summary id="other-tabs-summary">Pick from open tabs</summary>
+          <div id="other-tabs" class="list" style="margin-top:8px"></div>
+        </details>
         <details>
           <summary>Advanced: custom API URL &amp; version (optional)</summary>
           <div class="adv-grid">
