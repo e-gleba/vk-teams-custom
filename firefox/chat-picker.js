@@ -47,9 +47,9 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         overscroll-behavior: contain;
         padding: 12px;
         border: 1px solid var(--border);
-        border-radius: 16px;
+        border-radius: 12px;
         background: var(--surface);
-        box-shadow: 0 8px 28px #0003;
+        box-shadow: 0 4px 24px rgba(0, 0, 0, .16);
       }
       .section, .browser { display: grid; gap: 8px; min-width: 0; }
       #reaction-browser { display: flex; flex: 1; flex-direction: column; min-height: 0; }
@@ -72,11 +72,14 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         color: inherit;
         background: var(--surface);
         font: inherit;
+        transition: background-color .12s, color .12s;
       }
       button, select { cursor: pointer; }
       button:not(:disabled):hover { background: var(--raised); }
       button[aria-pressed="true"], .primary { color: var(--accent); background: var(--selected); }
       button:disabled, input:disabled, select:disabled { cursor: default; opacity: .55; }
+      #mode { border-color: transparent; background: transparent; color: var(--accent); }
+      #mode:not(:disabled):hover { background: var(--raised); }
       :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
       .search {
         display: flex;
@@ -84,7 +87,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         gap: 6px;
         padding-inline: 10px 4px;
         background: var(--raised);
-        border-radius: 10px;
+        border-radius: 999px;
         color: var(--muted);
       }
       .search svg { width: 18px; flex: none; }
