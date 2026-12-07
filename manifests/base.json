@@ -3,7 +3,8 @@
   "name": "VK Teams Custom Emoji",
   "version": "0.0.2",
   "description": "Custom emoji reactions for messages in VK Teams / VK Workspace web",
-  "permissions": ["storage", "scripting", "activeTab", "tabs"],
+  "homepage_url": "https://github.com/e-gleba/vk-teams-custom",
+  "permissions": ["storage", "scripting", "tabs"],
   "host_permissions": [
     "https://cdn.jsdelivr.net/*",
     "https://unpkg.com/*"
