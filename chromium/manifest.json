@@ -13,9 +13,5 @@
       "js": ["content.js"],
       "run_at": "document_idle"
     }
-  ],
-  "icons": {
-    "48": "../icon48.png",
-    "128": "../icon128.png"
-  }
+  ]
 }
