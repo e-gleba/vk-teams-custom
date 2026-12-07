@@ -1,0 +1,12 @@
+{
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "vk-teams-custom-emoji@vk-teams-custom",
+      "strict_min_version": "128.0"
+    },
+    "gecko_android": {}
+  },
+  "background": {
+    "scripts": ["background.js"]
+  }
+}

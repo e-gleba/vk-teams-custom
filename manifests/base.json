@@ -12,9 +12,6 @@
     "https://*/*",
     "http://*/*"
   ],
-  "background": {
-    "service_worker": "background.js"
-  },
   "action": {
     "default_popup": "setup.html?popup=1",
     "default_title": "VK Teams Custom Emoji",
@@ -28,7 +25,10 @@
     "open_in_tab": true
   },
   "web_accessible_resources": [
-    { "resources": ["Noto-COLRv1.woff2"], "matches": ["https://*/*", "http://*/*"] }
+    {
+      "resources": ["Noto-COLRv1.woff2"],
+      "matches": ["https://*/*", "http://*/*"]
+    }
   ],
   "icons": {
     "48": "icon48.png",
