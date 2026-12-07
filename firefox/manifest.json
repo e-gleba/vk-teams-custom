@@ -14,7 +14,7 @@
   "content_scripts": [
     {
       "matches": ["https://webim.lesta.group/*"],
-      "js": ["reactions.js", "emoji-data.js", "emoji-browser.js", "chat-picker.js", "content.js"],
+      "js": ["reactions.js", "emoji-data.js", "emoji-keywords.js", "emoji-browser.js", "chat-picker.js", "content.js"],
       "run_at": "document_idle"
     }
   ],
