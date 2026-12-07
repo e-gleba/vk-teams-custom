@@ -45,15 +45,51 @@
 
   function normalizeOrigin(raw) {
     const trimmed = raw.trim();
-    if (!trimmed) return null;
+    if (!trimmed || /\s/.test(trimmed)) return null;
     const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
     try {
       const url = new URL(withScheme);
-      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname.includes('.')) return null;
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname) return null;
       return url.origin;
     } catch {
       return null;
     }
+  }
+
+  function queryTabs(query) {
+    return new Promise((resolve) => {
+      if (!api.tabs?.query) return resolve([]);
+      try {
+        let settled = false;
+        const done = (tabs) => {
+          if (settled) return;
+          settled = true;
+          resolve(Array.isArray(tabs) ? tabs : []);
+        };
+        const res = api.tabs.query(query, (tabs) => {
+          if (api.runtime.lastError) done([]);
+          else done(tabs);
+        });
+        if (res && typeof res.then === 'function') res.then(done, () => done([]));
+      } catch {
+        resolve([]);
+      }
+    });
+  }
+
+  async function detectCurrentTabOrigin() {
+    const fromParam = params.get('from');
+    if (fromParam) {
+      const parsed = normalizeOrigin(fromParam);
+      if (parsed) return parsed;
+    }
+    if (!isPopup) return null;
+    for (const q of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }]) {
+      const [tab] = await queryTabs(q);
+      const url = tab?.url || tab?.pendingUrl;
+      if (url) return normalizeOrigin(url);
+    }
+    return null;
   }
 
   function deriveDefaultApiOrigin(webOrigin) {
@@ -187,16 +223,32 @@
       : 'Built-in Unicode 18.0 catalog (keywords not synced yet)';
   }
 
-  async function refreshCurrentTabHint() {
+  async function refreshCurrentTabHint({ prefill = false } = {}) {
     const btn = $('use-tab');
     if (!currentTabOrigin) {
       btn.hidden = true;
+      btn.removeAttribute('data-connected');
+      if (isPopup && !$('web-url').value.trim()) {
+        $('derived-hint').textContent = 'Open your VK Teams tab and click this icon to auto-fill its URL, or paste it above.';
+      }
       return;
     }
     const list = await readInstances();
     const already = list.some((item) => item.origin === currentTabOrigin);
-    btn.hidden = already;
-    if (!already) btn.textContent = `Use current tab: ${currentTabOrigin}`;
+    btn.hidden = false;
+    if (already) {
+      btn.setAttribute('data-connected', '');
+      btn.disabled = true;
+      btn.textContent = `✓ Current tab connected: ${currentTabOrigin}`;
+    } else {
+      btn.removeAttribute('data-connected');
+      btn.disabled = false;
+      btn.textContent = `+ Use current tab: ${currentTabOrigin}`;
+      if (prefill && !$('web-url').value.trim()) {
+        $('web-url').value = currentTabOrigin;
+        updateDerivedHint();
+      }
+    }
   }
 
   function updateDerivedHint() {
@@ -216,7 +268,10 @@
   $('api-url').addEventListener('input', updateDerivedHint);
 
   $('open-tab').addEventListener('click', () => {
-    api.tabs.create({ url: api.runtime.getURL('setup.html') });
+    const url = currentTabOrigin
+      ? `${api.runtime.getURL('setup.html')}?from=${encodeURIComponent(currentTabOrigin)}`
+      : api.runtime.getURL('setup.html');
+    api.tabs.create({ url });
     window.close();
   });
 
@@ -224,7 +279,7 @@
     if (!currentTabOrigin) return;
     $('web-url').value = currentTabOrigin;
     updateDerivedHint();
-    $('web-url').focus();
+    $('add-form').requestSubmit();
   });
 
   $('add-form').addEventListener('submit', async (event) => {
@@ -311,10 +366,7 @@
   });
 
   (async () => {
-    if (isPopup && api.tabs?.query) {
-      const [tab] = await api.tabs.query({ active: true, currentWindow: true }).catch(() => []);
-      if (tab?.url) currentTabOrigin = normalizeOrigin(tab.url);
-    }
-    await Promise.all([renderInstances(), renderCacheStatus(), refreshCurrentTabHint()]);
+    currentTabOrigin = await detectCurrentTabOrigin();
+    await Promise.all([renderInstances(), renderCacheStatus(), refreshCurrentTabHint({ prefill: true })]);
   })();
 })();

@@ -192,6 +192,11 @@
       text-align: left;
     }
     .current-tab:hover:not(:disabled) { background: var(--accent-soft); filter: brightness(.95); }
+    .current-tab[data-connected] {
+      background: var(--ok-soft);
+      color: var(--ok);
+      cursor: default;
+    }
     details summary {
       cursor: pointer;
       color: var(--muted);

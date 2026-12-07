@@ -93,54 +93,57 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   ];
   const CATEGORY_RANK = new Map(CATEGORY_ORDER.map((name, i) => [name, i]));
 
-  // Search quick-filter groups ordered by workplace + Unicode frequency: [abstract SVG body, name, emoji list].
+  // Search quick-filter groups in Telegram order: [abstract SVG body, name, emoji list].
   const FILTERS = [
-    ['<path d="M6.5 9.5v7H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm0 0 2.6-5.3a1.4 1.4 0 0 1 2.6.8l-.5 3.5h4.2a1.4 1.4 0 0 1 1.4 1.7l-.9 4.8a1.6 1.6 0 0 1-1.6 1.5H6.5"/>', 'Positive', [
-      '👍', '✅', '👀', '👌', '👏', '🙌', '🙏', '🔥', '🚀', '💯', '💪', '🤝', '✔️', '☑️', '⭐', '🌟',
-      '✨', '🏆', '🥇', '🎯', '🫡', '😎', '🤩', '🆗', '🆒', '➕',
-    ]],
     ['<path d="M10 16.5s-6-3.7-6-8a3.4 3.4 0 0 1 6-2.2A3.4 3.4 0 0 1 16 8.5c0 4.3-6 8-6 8z"/>', 'Love', [
       '❤️', '💖', '😍', '🥰', '🫶', '💕', '😘', '💗', '💓', '💞', '💘', '💝', '❣️', '🧡', '💛', '💚',
       '💙', '💜', '🤎', '🖤', '🤍', '🩷', '🩵', '🩶', '💟', '😻', '💋',
     ]],
-    ['<rect x="3.2" y="6.2" width="13.6" height="10" rx="2"/><path d="M7.2 6.2V4.8a1.2 1.2 0 0 1 1.2-1.2h3.2a1.2 1.2 0 0 1 1.2 1.2v1.4M3.2 10.4h13.6"/>', 'Work', [
-      '👀', '✅', '📌', '💡', '💻', '📝', '📅', '⏰', '🔧', '🐛', '📊', '📈', '📎', '📧', '🔒', '💼', '🗂️', '✏️', '🧾',
-    ]],
-    ['<path d="M10 2.8 11.7 8.3 17.2 10 11.7 11.7 10 17.2 8.3 11.7 2.8 10 8.3 8.3z"/>', 'Celebrate', [
-      '🎉', '🚀', '🥳', '🔥', '👏', '🏆', '✨', '💯', '🙌', '🎊', '🥇', '🤩', '🥂', '🍾', '🎈', '🎁', '🎆', '🎇',
-    ]],
-    ['<path d="M10 15.8V6.2c0-1.2-1.5-1.7-2.2-.7L4.4 11c-.4.7-.1 1.6.6 2zm0 0V6.2c0-1.2 1.5-1.7 2.2-.7l3.4 5.5c.4.7.1 1.6-.6 2z"/>', 'Thanks', [
-      '🙏', '🤝', '🫶', '❤️', '👏', '🙌', '🫡', '😊', '🥰', '💐', '🌹',
-    ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M7 11.6c.8 1.2 1.8 1.8 3 1.8s2.2-.6 3-1.8"/><circle cx="7.6" cy="8.2" r=".7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.2" r=".7" fill="currentColor" stroke="none"/>', 'Happy', [
-      '😊', '😀', '😄', '😁', '😅', '😉', '🙂', '🥰', '😍', '🤩', '🥳', '😎', '🤗', '😇', '😃', '😆', '😋', '😌',
-    ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M6.7 10.8h6.6a3.3 3.3 0 0 1-6.6 0zM6.8 8.3l1.3-.9 1.1.9m1.6 0 1.1-.9 1.3.9"/>', 'Funny', [
-      '😂', '🤣', '😅', '😆', '😜', '🤪', '🤭', '🙃', '😏', '😹', '😝', '🤡', '💀',
-    ]],
-    ['<circle cx="10" cy="10" r="7.2"/><path d="M8.4 8a1.7 1.7 0 1 1 2.7 1.4c-.7.5-1.1.9-1.1 1.7"/><circle cx="10" cy="13.8" r=".75" fill="currentColor" stroke="none"/>', 'Thinking', [
-      '🤔', '👀', '❓', '🧐', '🤨', '🤷', '🤦', '🧠', '💭', '🫤', '😐', '🙄', '🫣', '🤫',
+    ['<path d="M6.5 9.5v7H4a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zm0 0 2.6-5.3a1.4 1.4 0 0 1 2.6.8l-.5 3.5h4.2a1.4 1.4 0 0 1 1.4 1.7l-.9 4.8a1.6 1.6 0 0 1-1.6 1.5H6.5"/>', 'Positive', [
+      '👍', '✅', '👀', '👌', '👏', '🙌', '🙏', '🔥', '🚀', '💯', '💪', '🤝', '✔️', '☑️', '⭐', '🌟',
+      '✨', '🏆', '🥇', '🎯', '🫡', '😎', '🤩', '🆗', '🆒', '➕',
     ]],
     ['<path d="M6.5 10.5v-7H4a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1zm0 0 2.6 5.3a1.4 1.4 0 0 0 2.6-.8l-.5-3.5h4.2a1.4 1.4 0 0 0 1.4-1.7l-.9-4.8a1.6 1.6 0 0 0-1.6-1.5H6.5"/>', 'Negative', [
       '👎', '❌', '⚠️', '🚫', '🛑', '⛔', '😠', '😡', '🤬', '💩', '🤡', '🤮', '🤢', '🙄', '😒', '🙅', '❎', '✖️', '➖', '👿',
     ]],
-    ['<circle cx="10" cy="10" r="7.2"/><circle cx="10" cy="12.8" r="1.5"/><circle cx="7.6" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8" r=".7" fill="currentColor" stroke="none"/>', 'Surprised', [
-      '😮', '🤯', '😲', '😱', '😳', '😯', '😨', '🫢', '🙀', '😧', '😦',
+    ['<path d="M4.2 15.8 7.5 6.8l5.7 5.7-9 3.3z"/><path d="M6.4 10.1 9.9 13.6M11.6 5.4l1.2-1.8M14.6 8.4l1.8-1.2M15.4 11.8l1.6.4M9.4 4.2l-.3-1.4"/>', 'Celebrate', [
+      '🎉', '🚀', '🥳', '🔥', '👏', '🏆', '✨', '💯', '🙌', '🎊', '🥇', '🤩', '🥂', '🍾', '🎈', '🎁', '🎆', '🎇',
+    ]],
+    ['<circle cx="10" cy="10" r="7.2"/><path d="M6.6 11h6.8a3.4 3.4 0 0 1-6.8 0z"/><circle cx="7.6" cy="8.1" r=".75" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.1" r=".75" fill="currentColor" stroke="none"/>', 'Happy', [
+      '😊', '😀', '😄', '😁', '😅', '😉', '🙂', '🥰', '😍', '🤩', '🥳', '😎', '🤗', '😇', '😃', '😆', '😋', '😌',
+    ]],
+    ['<circle cx="10" cy="10" r="7.2"/><path d="M7.6 13.3a2.6 2.6 0 0 1 4.8 0M6.4 7.4l1.8-.8M13.6 7.4l-1.8-.8"/><circle cx="7.7" cy="9.4" r=".75" fill="currentColor" stroke="none"/><circle cx="12.3" cy="9.4" r=".75" fill="currentColor" stroke="none"/>', 'Scared', [
+      '😨', '😱', '😰', '😬', '🥶', '🫣', '👻', '😳', '🫨', '🙀', '😧', '😦',
     ]],
     ['<circle cx="10" cy="10" r="7.2"/><path d="M7.2 13.4c.8-1 1.7-1.5 2.8-1.5s2 .5 2.8 1.5"/><circle cx="7.6" cy="8.2" r=".7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.2" r=".7" fill="currentColor" stroke="none"/>', 'Sad', [
       '😭', '😢', '🥺', '🥹', '💔', '😔', '😞', '😥', '😰', '😟', '🙁', '☹️', '😩', '😫', '😓', '😿', '😖', '😣', '😪',
     ]],
-    ['<path d="M2.5 8.5h15M4 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5M11.2 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5"/>', 'Cool', [
-      '😎', '🔥', '💪', '🫡', '🤙', '😏', '🤠', '🤓', '🥸', '🕶️', '🆒',
-    ]],
     ['<circle cx="10" cy="10" r="7.2"/><path d="M7.3 13.4c.8-.9 1.7-1.3 2.7-1.3s1.9.4 2.7 1.3M6.8 7.5l2.2 1.2M13.2 7.5 11 8.7"/>', 'Angry', [
       '😡', '🤬', '😠', '😤', '💢', '🤯', '👿', '😈', '😾',
     ]],
+    ['<circle cx="10" cy="10" r="7.2"/><path d="M7.2 12.6h5.6"/><circle cx="7.6" cy="8.3" r=".75" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8.3" r=".75" fill="currentColor" stroke="none"/>', 'Neutral', [
+      '😐', '😑', '😶', '🫤', '🙄', '😒', '🤨', '🫥', '🫠', '🤐', '🤫', '😬',
+    ]],
+    ['<circle cx="10" cy="10" r="7.2"/><path d="M8.4 8a1.7 1.7 0 1 1 2.7 1.4c-.7.5-1.1.9-1.1 1.7"/><circle cx="10" cy="13.8" r=".75" fill="currentColor" stroke="none"/>', 'Thinking', [
+      '🤔', '👀', '❓', '🧐', '🤨', '🤷', '🤦', '🧠', '💭', '🫣',
+    ]],
+    ['<circle cx="10" cy="10" r="7.2"/><path d="M6.7 10.8h6.6a3.3 3.3 0 0 1-6.6 0zM6.8 8.3l1.3-.9 1.1.9m1.6 0 1.1-.9 1.3.9"/>', 'Funny', [
+      '😂', '🤣', '😅', '😆', '😜', '🤪', '🤭', '🙃', '😏', '😹', '😝', '🤡', '💀',
+    ]],
+    ['<circle cx="10" cy="10" r="7.2"/><circle cx="10" cy="12.8" r="1.5"/><circle cx="7.6" cy="8" r=".7" fill="currentColor" stroke="none"/><circle cx="12.4" cy="8" r=".7" fill="currentColor" stroke="none"/>', 'Surprised', [
+      '😮', '🤯', '😲', '😱', '😳', '😯', '😨', '🫢', '🙀', '😧', '😦',
+    ]],
+    ['<path d="M10 15.8V6.2c0-1.2-1.5-1.7-2.2-.7L4.4 11c-.4.7-.1 1.6.6 2zm0 0V6.2c0-1.2 1.5-1.7 2.2-.7l3.4 5.5c.4.7.1 1.6-.6 2z"/>', 'Thanks', [
+      '🙏', '🤝', '🫶', '❤️', '👏', '🙌', '🫡', '😊', '🥰', '💐', '🌹',
+    ]],
+    ['<path d="M2.5 8.5h15M4 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5M11.2 8.5v1.6a2.4 2.4 0 0 0 4.8 0V8.5"/>', 'Cool', [
+      '😎', '🔥', '💪', '🫡', '🤙', '😏', '🤠', '🤓', '🥸', '🕶️', '🆒',
+    ]],
+    ['<rect x="3.2" y="6.2" width="13.6" height="10" rx="2"/><path d="M7.2 6.2V4.8a1.2 1.2 0 0 1 1.2-1.2h3.2a1.2 1.2 0 0 1 1.2 1.2v1.4M3.2 10.4h13.6"/>', 'Work', [
+      '👀', '✅', '📌', '💡', '💻', '📝', '📅', '⏰', '🔧', '🐛', '📊', '📈', '📎', '📧', '🔒', '💼', '🗂️', '✏️', '🧾',
+    ]],
     ['<path d="M15.4 12.2A6.2 6.2 0 0 1 7.8 4.6a6.4 6.4 0 1 0 7.6 7.6z"/>', 'Tired', [
       '😴', '🥱', '😮‍💨', '💤', '😩', '😫', '😪', '😵‍💫', '😓', '🤤', '🫩',
-    ]],
-    ['<path d="M5 16.5V9.8a5 5 0 0 1 10 0v6.7l-2.5-1.5-2.5 1.5-2.5-1.5z"/><circle cx="8.3" cy="9.4" r=".7" fill="currentColor" stroke="none"/><circle cx="11.7" cy="9.4" r=".7" fill="currentColor" stroke="none"/>', 'Scared', [
-      '😱', '😨', '😰', '😬', '🥶', '🫣', '👻', '😳', '🫨', '🙀', '😧',
     ]],
     ['<rect x="3.5" y="3.5" width="13" height="13" rx="3"/><path d="M10 6.8v6.4M6.8 10h6.4"/>', 'Sick', [
       '🤒', '🤕', '😷', '🤢', '🤮', '🤧', '🥵', '🥶', '🥴', '😵', '💊',
@@ -161,6 +164,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   let groups;
   let byEmoji;
   let allEntries = [];
+  let allKeys = [];
   let cachedKeywords = {};
   let cachedExtras = [];
   let cacheMeta = null;
@@ -213,6 +217,10 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       ensuredOnce = true;
       void sendRuntimeMessage({ type: 'emoji:ensure' });
     }
+    // Pre-warm the catalog index during browser idle time so the first picker open is instant.
+    const prewarm = () => { if (!groups) rebuildIndex(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(prewarm, { timeout: 1500 });
+    else setTimeout(prewarm, 200);
   }) ?? Promise.resolve()).catch(() => {});
 
   function keywordsFor(emoji) {
@@ -487,6 +495,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     built.sort((a, b) => (CATEGORY_RANK.get(a.name) ?? 999) - (CATEGORY_RANK.get(b.name) ?? 999));
     groups = built;
     allEntries = [...byEmoji.values()];
+    allKeys = [...byEmoji.keys()];
   }
 
   function index() {
@@ -511,7 +520,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     index();
     const head = new Set(prefix);
     const list = [...head];
-    for (const glyph of byEmoji.keys()) {
+    for (const glyph of allKeys) {
       if (!head.has(glyph)) list.push(glyph);
     }
     return list;
@@ -561,7 +570,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     const empty = root.querySelector('.empty');
     search.setAttribute('aria-label', label);
 
-    let pack = { entries: [], name: '' };
+    let pack = { raw: [], entries: [], name: '' };
     let frequent = [];
     let activeReactionNorm = '';
     let historyCounts = new Map();
@@ -569,6 +578,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     let columns = 0;
     let layoutDirty = true;
     let frame = 0;
+    let searchFrame = 0;
     let active;
     let filter;
     const spacer = document.createElement('div');
@@ -632,6 +642,11 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         item.title = label;
         item.setAttribute('aria-label', label);
         item.innerHTML = `<span class="glyph">${glyph}</span><span class="remove-x" aria-hidden="true">${REMOVE_X_SVG}</span>`;
+      } else if (item.firstElementChild) {
+        const baseLabel = byEmoji.get(glyph)?.name ?? glyph;
+        item.textContent = glyph;
+        item.title = baseLabel;
+        item.setAttribute('aria-label', baseLabel);
       }
     }
 
@@ -765,7 +780,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       else if (rect.right > area.right) strip.scrollLeft += rect.right - area.right;
     }
 
-    function render() {
+    function render({ preserveScroll = false } = {}) {
+      const prevScroll = preserveScroll ? scroll.scrollTop : 0;
       const text = search.value.trim();
       const query = /^:?[+-]1:?$/.test(text) ? (text.includes('+') ? '👍' : '👎') : normalize(text);
       sections = [];
@@ -812,14 +828,14 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       results.replaceChildren(...sections.map(({ element }) => element), spacer);
       columns = 0;
       layoutDirty = true;
-      scroll.scrollTop = 0;
+      scroll.scrollTop = prevScroll;
       revealActiveHint();
       renderViewport();
     }
 
     const onCacheRefresh = () => {
       buildCategoryLinks();
-      render();
+      render({ preserveScroll: true });
     };
     dataListeners.add(onCacheRefresh);
 
@@ -829,10 +845,15 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     });
     search.addEventListener('input', () => {
       filter = undefined;
-      render();
+      if (!searchFrame) searchFrame = requestAnimationFrame(() => {
+        searchFrame = 0;
+        render();
+      });
     });
     clearBtn.addEventListener('click', (event) => {
       event.preventDefault();
+      cancelAnimationFrame(searchFrame);
+      searchFrame = 0;
       search.value = '';
       filter = undefined;
       render();
@@ -845,14 +866,18 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     });
     observer.observe(scroll);
 
+    function buildPackEntries(rawEmojis, activeReaction) {
+      const baseList = activeReaction
+        ? [activeReaction, ...rawEmojis.filter((item) => item.replace(/\uFE0F/g, '') !== activeReactionNorm)]
+        : rawEmojis;
+      return baseList.map((item) => byEmoji.get(item) ?? entry(item));
+    }
+
     return {
       search,
       setPack(emojis, { name = 'Quick reactions', history = [], activeReaction = null } = {}) {
         activeReactionNorm = activeReaction ? activeReaction.replace(/\uFE0F/g, '') : '';
-        const baseList = activeReaction
-          ? [activeReaction, ...emojis.filter((item) => item.replace(/\uFE0F/g, '') !== activeReactionNorm)]
-          : emojis;
-        pack = { entries: baseList.map((item) => byEmoji.get(item) ?? entry(item)), name };
+        pack = { raw: emojis, entries: buildPackEntries(emojis, activeReaction), name };
         const fallback = new Map(pack.entries.map((item) => [item.emoji, item]));
         historyCounts = new Map();
         const ranked = [];
@@ -864,6 +889,14 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         frequent = ranked.sort((a, b) => b.count - a.count).map(({ item }) => item);
         render();
       },
+      setActiveReaction(activeReaction) {
+        const nextNorm = activeReaction ? activeReaction.replace(/\uFE0F/g, '') : '';
+        if (nextNorm === activeReactionNorm) return;
+        activeReactionNorm = nextNorm;
+        pack.entries = buildPackEntries(pack.raw, activeReaction);
+        const keepScroll = scroll.scrollTop > 0 || Boolean(search.value.trim()) || Boolean(filter);
+        render({ preserveScroll: keepScroll });
+      },
       refreshSelection() {
         for (const item of results.querySelectorAll('button[data-emoji]')) paintSelection(item);
       },
@@ -871,6 +904,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         dataListeners.delete(onCacheRefresh);
         observer.disconnect();
         cancelAnimationFrame(frame);
+        cancelAnimationFrame(searchFrame);
       },
     };
   }

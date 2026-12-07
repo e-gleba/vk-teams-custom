@@ -7,8 +7,11 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
   const { NATIVE_SLOTS, base, sameList } = store;
   const GEAR_SVG = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
   const BACK_SVG = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>';
+  const ERR_SVG = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 6.5v4.2"/><circle cx="10" cy="13.7" r=".8" fill="currentColor" stroke="none"/></svg>';
+  const DISMISS_SVG = '<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
   let active;
   let styles;
+  let posFrame = 0;
 
   function parseRgb(str) {
     const m = str?.match(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+%?))?\s*\)/);
@@ -178,6 +181,9 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       .row { flex-wrap: wrap; }
       .hint { color: var(--muted); font-size: 12px; line-height: 1.35; }
       .notice {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
         padding: 7px 10px;
         background: var(--raised);
         border: 1px solid transparent;
@@ -186,9 +192,27 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         line-height: 1.35;
         color: var(--text);
       }
+      .notice-icon { width: 16px; height: 16px; flex: none; margin-top: 1px; }
+      .notice-text { flex: 1; min-width: 0; }
+      .notice-close {
+        flex: none;
+        display: grid;
+        place-items: center;
+        width: 20px;
+        height: 20px;
+        min-height: 20px;
+        padding: 0;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        color: inherit;
+        opacity: .75;
+      }
+      .notice-close:hover { opacity: 1; background: rgba(0, 0, 0, .08); }
+      .notice-close svg { width: 13px; height: 13px; }
       .notice[data-error] {
         background: var(--danger-soft);
-        border-color: rgba(230, 70, 70, .3);
+        border-color: rgba(230, 70, 70, .35);
         color: var(--danger);
         font-weight: 500;
       }
@@ -334,11 +358,15 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     if (!active) return;
     const { host, anchor, observer, cleanup } = active;
     active = null;
+    if (posFrame) {
+      cancelAnimationFrame(posFrame);
+      posFrame = 0;
+    }
     cleanup();
     observer.disconnect();
     document.removeEventListener('pointerdown', outside, true);
     document.removeEventListener('scroll', reposition, true);
-    window.removeEventListener('resize', position);
+    window.removeEventListener('resize', schedulePosition);
     host.remove();
     anchor.setAttribute('aria-expanded', 'false');
     if (restoreFocus && anchor.isConnected) anchor.focus();
@@ -349,8 +377,16 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     if (active && !path.includes(active.host) && !path.includes(active.anchor)) close();
   }
 
+  function schedulePosition() {
+    if (!active || posFrame) return;
+    posFrame = requestAnimationFrame(() => {
+      posFrame = 0;
+      position();
+    });
+  }
+
   function reposition(event) {
-    if (active && !event.composedPath().includes(active.host)) position();
+    if (active && !event.composedPath().includes(active.host)) schedulePosition();
   }
 
   function position() {
@@ -367,11 +403,14 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     host.style.top = `${Math.max(8, Math.min(edge.top, window.innerHeight - height - 8))}px`;
   }
 
-  function toggle(anchor, send, { activeReaction = null } = {}) {
+  function toggle(anchor, send, { activeReaction = null, onClose = null } = {}) {
     const alreadyOpen = active?.anchor === anchor;
     close();
-    if (alreadyOpen) return;
+    if (alreadyOpen) return null;
     void emoji.loadFont();
+
+    let currentActiveReaction = activeReaction ?? null;
+    const hostLabel = store.INSTANCE.replace(/^https?:\/\//, '');
 
     const host = document.createElement('div');
     host.className = 'vk-custom-emoji-picker';
@@ -386,13 +425,19 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
           <h2 id="title">Emoji reactions</h2>
           <button id="mode" type="button" title="Settings" aria-label="Settings" disabled>${GEAR_SVG}</button>
         </header>
-        <p id="status" class="notice" role="status">Loading reactions…</p>
+        <div id="status" class="notice" role="status">
+          <span id="status-icon" class="notice-icon" hidden>${ERR_SVG}</span>
+          <span id="status-text" class="notice-text">Loading reactions…</span>
+          <button id="status-close" class="notice-close" type="button" aria-label="Dismiss" hidden>${DISMISS_SVG}</button>
+        </div>
         <div id="reaction-browser" class="browser" hidden></div>
         <div id="settings" class="section" hidden>
           <section class="card" aria-label="Visible shortcuts in VK Teams">
-            <label class="field">Visible preset (${NATIVE_SLOTS} shortcuts)<select id="visible"></select></label>
+            <div class="row">
+              <label class="field" style="flex:1">Visible preset (${NATIVE_SLOTS} shortcuts)<select id="visible"></select></label>
+            </div>
             <div id="native-preview" class="slots" aria-label="Active 6 shortcuts"></div>
-            <p class="hint">Shown in VK Teams’ built-in reaction picker when you add the first reaction. All emoji stay available here.</p>
+            <p class="hint">Saved for <strong id="instance-host"></strong>. Shown in VK Teams’ built-in picker on the first reaction.</p>
           </section>
           <section class="card" aria-labelledby="presets-title">
             <div class="row"><h2 id="presets-title">Presets</h2><button id="new" type="button">+ New</button></div>
@@ -440,6 +485,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
             <div class="row">
               <h2 id="debug-title">Debug log</h2>
               <div class="actions">
+                <button id="test-error" type="button">Test error</button>
                 <button id="copy-logs" type="button">Copy</button>
                 <button id="clear-logs" type="button">Clear</button>
               </div>
@@ -456,6 +502,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     const manage = $('manage');
     const name = $('name');
     const status = $('status');
+    $('instance-host').textContent = hostLabel;
     let state = store.value;
     let settings = false;
     let busy = false;
@@ -533,9 +580,12 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     }
 
     function notify(text = '', error = false) {
-      status.textContent = text;
+      $('status-text').textContent = text;
       status.hidden = !text;
+      status.setAttribute('role', error ? 'alert' : 'status');
       status.toggleAttribute('data-error', error);
+      $('status-icon').hidden = !error;
+      $('status-close').hidden = !error;
     }
 
     function updateControls() {
@@ -647,7 +697,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     }
 
     function renderReactions() {
-      reactions.setPack(nativePreset().emojis, { name: 'Quick reactions', history: store.history, activeReaction });
+      reactions.setPack(nativePreset().emojis, { name: 'Quick reactions', history: store.history, activeReaction: currentActiveReaction });
     }
 
     async function persist(patch, message, nextManaged) {
@@ -692,8 +742,8 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       }
     }
 
-    mode.addEventListener('click', () => {
-      settings = !settings;
+    function setSettingsView(open, { keepNotice = false } = {}) {
+      settings = open;
       $('title').textContent = settings ? 'Settings' : 'Emoji reactions';
       mode.innerHTML = settings ? BACK_SVG : GEAR_SVG;
       const modeLabel = settings ? 'Back to emoji' : 'Settings';
@@ -702,8 +752,16 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       $('settings').hidden = !settings;
       $('reaction-browser').hidden = settings;
       confirmingDelete = false;
-      notify();
+      if (!keepNotice) notify();
       updateControls();
+    }
+
+    mode.addEventListener('click', () => setSettingsView(!settings));
+    $('status-close').addEventListener('click', () => notify());
+    $('test-error').addEventListener('click', () => {
+      void store.log('err', 'test', 'Simulated error: reaction/add -> HTTP 200 code=40000');
+      if (settings && !modified()) setSettingsView(false, { keepNotice: true });
+      notify('VK Teams didn’t confirm 🔥 (40000 — simulated error).', true);
     });
     async function triggerEmojiUpdate(force) {
       if (syncingData || busy) return;
@@ -793,13 +851,14 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       }
     });
     document.body.append(host);
-    const observer = new ResizeObserver(position);
+    const observer = new ResizeObserver(schedulePosition);
     active = {
       host,
       anchor,
       observer,
       anchorRect: anchor.getBoundingClientRect(),
       cleanup() {
+        onClose?.();
         unsubData();
         unsubLogs();
         reactions?.disconnect();
@@ -811,8 +870,8 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     position();
     panel.focus({ preventScroll: true });
     document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('scroll', reposition, true);
-    window.addEventListener('resize', position);
+    document.addEventListener('scroll', reposition, { capture: true, passive: true });
+    window.addEventListener('resize', schedulePosition, { passive: true });
 
     void Promise.all([store.ready, emoji.ready]).then(() => {
       if (active?.host !== host) return;
@@ -829,6 +888,16 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       selectManaged(base.id);
       notify();
     });
+
+    return {
+      setActiveReaction(nextEmoji) {
+        if (active?.host !== host) return;
+        const normalized = nextEmoji || null;
+        if (normalized === currentActiveReaction) return;
+        currentActiveReaction = normalized;
+        if (reactions) reactions.setActiveReaction(normalized);
+      },
+    };
   }
 
   return { toggle, detectTheme, pageFontFamily };
