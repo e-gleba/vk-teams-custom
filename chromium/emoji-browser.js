@@ -62,7 +62,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (mountSheet) return mountSheet;
     mountSheet = new CSSStyleSheet();
     mountSheet.replaceSync(`
-      .search { margin-bottom: 2px; }
+      .search { margin-bottom: 6px; }
       .search input { min-width: 0; }
       .chips { display: flex; flex: none; align-items: center; gap: 1px; }
       .chip {
@@ -78,7 +78,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         opacity: .7;
       }
       .chip:hover, .chip[aria-pressed="true"] { filter: none; opacity: 1; }
-      .categories { margin-top: 4px; scrollbar-width: none; }
+      .categories { scrollbar-width: none; }
       .categories::-webkit-scrollbar { display: none; }
       .group-title { padding-block: 6px 4px; font-weight: 600; text-align: center; }
     `);
@@ -144,14 +144,16 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (shadow.adoptedStyleSheets && !shadow.adoptedStyleSheets.includes(sheet)) {
       shadow.adoptedStyleSheets = [...shadow.adoptedStyleSheets, sheet];
     }
+    // The category strip stays pinned on top; the search bar is the first item of the scrolling
+    // list, so it scrolls out of view as you move down and gives the emoji the full height.
     root.innerHTML = `
-      <label class="search">
-        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
-        <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
-        <span class="chips" role="group" aria-label="Quick filters"></span>
-      </label>
       <div class="categories" role="group" aria-label="Jump to emoji section"></div>
       <div class="emoji-scroll">
+        <label class="search">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>
+          <input type="search" placeholder="Search emoji" autocomplete="off" spellcheck="false">
+          <span class="chips" role="group" aria-label="Quick filters"></span>
+        </label>
         <div class="results"></div>
         <p class="empty hint" role="status" hidden>No emoji found.</p>
       </div>`;
@@ -192,7 +194,8 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       item.addEventListener('click', () => {
         const target = sections.find((section) => section.category === category);
         if (!target) return;
-        scroll.scrollTop = target.element.offsetTop - scroll.firstElementChild.offsetTop;
+        // The first section jumps to the very top (search bar visible); others put their title at the top.
+        scroll.scrollTop = target === sections[0] ? 0 : target.element.offsetTop;
         renderViewport();
       });
       categories.append(item);
@@ -343,7 +346,9 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       }
       // While searching or filtering, the category strip is hidden so results get the full height.
       categories.hidden = Boolean(query) || Boolean(filter);
-      chips.hidden = !pack.full;
+      // Filter buttons give way to the text while typing, so the input keeps the full width.
+      // They stay visible when the field is empty, including while a filter group is active.
+      chips.hidden = !pack.full || Boolean(query);
       for (const [item, group] of filterButtons) item.setAttribute('aria-pressed', String(filter === group));
       active = undefined;
       empty.hidden = sections.length > 0;
