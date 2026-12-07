@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Version tag, e.g. v2.11.0'
+        description: 'Version tag, e.g. v0.1.0'
         required: true
         type: string
 
@@ -37,9 +37,7 @@ jobs:
           if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
             echo "::error::tag $TAG already exists"; exit 1
           fi
-          jq empty chromium/manifest.json firefox/manifest.json
-          diff -rq -x manifest.json chromium firefox
-          for f in chromium/*.js; do node --check "$f"; done
+          node scripts/build.mjs --check
 
       - name: Create tag
         run: |
@@ -48,20 +46,12 @@ jobs:
           git tag -a "$TAG" -m "$TAG"
           git push origin "refs/tags/$TAG"
 
-      # Stamp the release version into packaged manifests only (no write-back commit needed).
-      - name: Build packages
-        run: |
-          mkdir -p dist
-          for d in chromium firefox; do
-            jq --arg v "${TAG#v}" '.version = $v' "$d/manifest.json" > "$d/manifest.tmp"
-            mv "$d/manifest.tmp" "$d/manifest.json"
-            (cd "$d" && zip -qr -X "../dist/vk-teams-custom-$d-$TAG.zip" .)
-          done
-          cp "dist/vk-teams-custom-firefox-$TAG.zip" "dist/vk-teams-custom-firefox-$TAG.xpi"
+      - name: Build and package
+        run: node scripts/build.mjs --pack --tag "$TAG"
 
       - name: Publish GitHub Release
         run: |
-          gh release create "$TAG" dist/* \
+          gh release create "$TAG" dist/vk-teams-custom-* \
             --verify-tag \
             --title "$TAG" \
             --generate-notes
