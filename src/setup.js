@@ -8,6 +8,7 @@
   const VK_TITLE_RE = /\b(?:vk\s*teams|vk\s*work\s*space|myteam)\b/i;
   const VK_HOST_RE = /(?:^|\.)(?:webim|vkteams|vk-teams|myteam)\.|myteam\.mail\.ru/i;
   const CHAT_HOST_RE = /(?:^|\.)(?:teams|im|chat|messenger)\./i;
+  const IGNORED_TITLE_HOSTS = /(?:^|\.)(?:github\.com|gitlab\.com|bitbucket\.org|addons\.mozilla\.org|chromewebstore\.google\.com|google\.\w+|yandex\.\w+|youtube\.com|stackoverflow\.com)$/i;
   const $ = (id) => document.getElementById(id);
 
   const params = new URLSearchParams(location.search);
@@ -68,17 +69,26 @@
     else delete el.dataset.kind;
   }
 
-  function normalizeOrigin(raw) {
-    const trimmed = String(raw ?? '').trim();
-    if (!trimmed || /\s/.test(trimmed)) return null;
-    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  // Strict parser for browser tab URLs: only real http:// or https:// web pages.
+  function originFromTabUrl(raw) {
+    if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw)) return null;
     try {
-      const url = new URL(withScheme);
+      const url = new URL(raw);
       if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname) return null;
       return url.origin;
     } catch {
       return null;
     }
+  }
+
+  // Parser for manual user input: allows bare hostnames (e.g. webim.company.com)
+  // while rejecting non-http(s) schemes like moz-extension:, chrome:, about:, javascript:.
+  function normalizeOrigin(raw) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed || /\s/.test(trimmed)) return null;
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^https?:\/\//i.test(trimmed)) return null;
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    return originFromTabUrl(withScheme);
   }
 
   function deriveDefaultApiOrigin(webOrigin) {
@@ -102,7 +112,8 @@
   function scoreTab(origin, title) {
     let host = '';
     try { host = new URL(origin).hostname; } catch { return 0; }
-    if (VK_TITLE_RE.test(title) || VK_HOST_RE.test(host)) return 3;
+    if (VK_HOST_RE.test(host)) return 3;
+    if (!IGNORED_TITLE_HOSTS.test(host) && VK_TITLE_RE.test(title)) return 3;
     if (CHAT_HOST_RE.test(host)) return 2;
     return 1;
   }
@@ -229,7 +240,7 @@
 
   async function scanOpenTabs(connectedInstances) {
     const connected = new Set(connectedInstances.map((i) => i.origin));
-    const fromParam = normalizeOrigin(params.get('from'));
+    const fromParam = originFromTabUrl(params.get('from'));
     let activeTab = null;
     if (isPopup) {
       for (const q of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }]) {
@@ -240,7 +251,7 @@
         }
       }
     }
-    currentTabOrigin = normalizeOrigin(activeTab?.url || activeTab?.pendingUrl) || fromParam;
+    currentTabOrigin = originFromTabUrl(activeTab?.url || activeTab?.pendingUrl) || fromParam;
 
     const pill = $('active-tab-pill');
     if (currentTabOrigin && connected.has(currentTabOrigin)) {
@@ -263,7 +274,7 @@
       });
     }
     for (const tab of tabs) {
-      const origin = normalizeOrigin(tab?.url || tab?.pendingUrl);
+      const origin = originFromTabUrl(tab?.url || tab?.pendingUrl);
       if (!origin || connected.has(origin)) continue;
       const title = tab.title || '';
       const score = scoreTab(origin, title);
@@ -287,29 +298,19 @@
     const others = candidates.filter((c) => !suggested.includes(c));
 
     const card = $('detected-card');
-    card.hidden = candidates.length === 0;
-    $('detected-badge').textContent = String(suggested.length || candidates.length);
-
-    const suggestedEl = $('suggested-tabs');
-    if (suggested.length) {
-      suggestedEl.replaceChildren(...suggested.map(renderCandidateRow));
-      suggestedEl.hidden = false;
-    } else {
-      suggestedEl.replaceChildren();
-      suggestedEl.hidden = true;
-    }
+    card.hidden = suggested.length === 0;
+    $('detected-badge').textContent = String(suggested.length);
+    $('suggested-tabs').replaceChildren(...suggested.map(renderCandidateRow));
 
     const otherBox = $('other-tabs-box');
     const otherEl = $('other-tabs');
     if (others.length) {
       otherBox.hidden = false;
-      otherBox.open = suggested.length === 0;
-      $('other-tabs-summary').textContent = suggested.length
-        ? `Other open tabs (${others.length})`
-        : `Open browser tabs (${others.length}) — click Enable on your VK Teams tab`;
+      $('other-tabs-summary').textContent = `Pick from open tabs (${others.length})`;
       otherEl.replaceChildren(...others.slice(0, 12).map(renderCandidateRow));
     } else {
       otherBox.hidden = true;
+      otherBox.open = false;
       otherEl.replaceChildren();
     }
   }

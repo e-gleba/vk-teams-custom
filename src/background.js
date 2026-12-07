@@ -36,14 +36,16 @@
   const stripVariation = (emoji) => emoji.replace(/\uFE0F/g, '');
   const VK_TITLE_RE = /\b(?:vk\s*teams|vk\s*work\s*space|myteam)\b/i;
   const VK_HOST_RE = /(?:^|\.)(?:webim|vkteams|vk-teams|myteam)\.|myteam\.mail\.ru/i;
+  const IGNORED_TITLE_HOSTS = /(?:^|\.)(?:github\.com|gitlab\.com|bitbucket\.org|addons\.mozilla\.org|chromewebstore\.google\.com|google\.\w+|yandex\.\w+|youtube\.com|stackoverflow\.com)$/i;
   let inFlight = null;
 
   function looksLikeVkTeams(url, title = '') {
     if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
-    if (VK_TITLE_RE.test(title || '')) return true;
     try {
       const { hostname } = new URL(url);
-      return VK_HOST_RE.test(hostname);
+      if (VK_HOST_RE.test(hostname)) return true;
+      if (IGNORED_TITLE_HOSTS.test(hostname)) return false;
+      return VK_TITLE_RE.test(title || '');
     } catch {
       return false;
     }
