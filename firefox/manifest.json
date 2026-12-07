@@ -1,0 +1,44 @@
+{
+  "manifest_version": 3,
+  "name": "VK Teams Custom Emoji",
+  "version": "0.0.1",
+  "description": "Universal custom emoji reactions for any VK Teams / VK Workspace server",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "vk-teams-custom-emoji@vk-teams-custom",
+      "strict_min_version": "128.0"
+    },
+    "gecko_android": {}
+  },
+  "permissions": ["storage", "scripting", "activeTab"],
+  "host_permissions": [
+    "https://cdn.jsdelivr.net/*",
+    "https://unpkg.com/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "scripts": ["background.js"]
+  },
+  "action": {
+    "default_popup": "setup.html?popup=1",
+    "default_title": "VK Teams Custom Emoji",
+    "default_icon": {
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
+  },
+  "options_ui": {
+    "page": "setup.html",
+    "open_in_tab": true
+  },
+  "web_accessible_resources": [
+    { "resources": ["Noto-COLRv1.woff2"], "matches": ["https://*/*", "http://*/*"] }
+  ],
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}
