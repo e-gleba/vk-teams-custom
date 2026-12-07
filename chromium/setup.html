@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VK Teams Custom Emoji — Setup</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f5f6f8;
+      --surface: #ffffff;
+      --surface-alt: #f7f8fa;
+      --raised: #f0f2f5;
+      --text: #1c1e21;
+      --muted: #6d7885;
+      --border: rgba(0, 0, 0, .09);
+      --border-strong: rgba(0, 0, 0, .16);
+      --accent: #0077ff;
+      --accent-hover: #0066dd;
+      --accent-soft: rgba(0, 119, 255, .11);
+      --ok: #2e9d4f;
+      --ok-soft: rgba(46, 157, 79, .12);
+      --warn: #c77700;
+      --warn-soft: rgba(199, 119, 0, .13);
+      --danger: #e64646;
+      --danger-soft: rgba(230, 70, 70, .12);
+      --shadow: 0 10px 30px rgba(0, 0, 0, .08), 0 0 0 1px rgba(0, 0, 0, .05);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0b0b0c;
+        --surface: #141416;
+        --surface-alt: #1b1b1f;
+        --raised: #222226;
+        --text: #f0f1f3;
+        --muted: #8b949e;
+        --border: rgba(255, 255, 255, .1);
+        --border-strong: rgba(255, 255, 255, .18);
+        --accent: #529ef4;
+        --accent-hover: #6ab0ff;
+        --accent-soft: rgba(82, 158, 244, .18);
+        --ok: #4bb34b;
+        --ok-soft: rgba(75, 179, 75, .18);
+        --warn: #f0a830;
+        --warn-soft: rgba(240, 168, 48, .18);
+        --danger: #ff5c5c;
+        --danger-soft: rgba(255, 92, 92, .16);
+        --shadow: 0 14px 36px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .09);
+      }
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: start center;
+      padding: 28px 16px;
+      background: var(--bg);
+      color: var(--text);
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+    body[data-popup] {
+      min-height: 0;
+      width: 380px;
+      padding: 0;
+      background: var(--surface);
+      display: block;
+    }
+    .shell {
+      width: min(500px, 100%);
+      display: grid;
+      gap: 14px;
+      padding: 20px;
+      border-radius: 16px;
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    body[data-popup] .shell {
+      width: 100%;
+      padding: 14px;
+      border-radius: 0;
+      box-shadow: none;
+      gap: 12px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .head img {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      flex: none;
+    }
+    .head-text { min-width: 0; flex: 1; }
+    .head-row { display: flex; align-items: center; gap: 8px; }
+    h1 { margin: 0; font-size: 16px; font-weight: 650; }
+    h2 { margin: 0; font-size: 13px; font-weight: 600; }
+    p { margin: 0; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--raised);
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .notice {
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: var(--raised);
+      font-size: 12.5px;
+    }
+    .notice[data-kind="error"] { background: var(--danger-soft); color: var(--danger); }
+    .notice[data-kind="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .card {
+      display: grid;
+      gap: 10px;
+      padding: 12px;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      background: var(--surface-alt);
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .input-row { display: flex; gap: 8px; }
+    input {
+      flex: 1;
+      min-width: 0;
+      min-height: 36px;
+      padding: 6px 10px;
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 13.5px;
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+    button, .link-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 34px;
+      padding: 5px 12px;
+      border: 1px solid var(--border-strong);
+      border-radius: 9px;
+      background: var(--surface);
+      color: var(--text);
+      font: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+      transition: background-color .12s, border-color .12s, color .12s;
+    }
+    button:hover:not(:disabled), .link-btn:hover { background: var(--raised); }
+    button:disabled { opacity: .5; cursor: default; }
+    .primary {
+      border-color: transparent;
+      background: var(--accent);
+      color: #fff;
+    }
+    .primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 4px 8px;
+      min-height: 28px;
+      font-size: 12px;
+    }
+    .ghost:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+    .danger { color: var(--danger); border-color: transparent; background: transparent; padding: 4px 8px; min-height: 28px; font-size: 12px; }
+    .danger:hover:not(:disabled) { background: var(--danger-soft); }
+    .current-tab {
+      justify-content: flex-start;
+      width: 100%;
+      padding: 7px 10px;
+      border-color: transparent;
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 12.5px;
+      text-align: left;
+    }
+    .current-tab:hover:not(:disabled) { background: var(--accent-soft); filter: brightness(.95); }
+    details summary {
+      cursor: pointer;
+      color: var(--muted);
+      font-size: 12px;
+      user-select: none;
+    }
+    .adv-grid {
+      display: grid;
+      grid-template-columns: 1fr 96px;
+      gap: 8px;
+      margin-top: 8px;
+    }
+    .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+    .instances { display: grid; gap: 8px; }
+    .instance {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 9px 10px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--surface);
+    }
+    .instance-info { min-width: 0; display: grid; gap: 2px; }
+    .instance-host {
+      font-size: 13px;
+      font-weight: 600;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .instance-meta {
+      font-size: 11.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .instance-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+    .empty { padding: 6px 0; text-align: center; color: var(--muted); font-size: 12.5px; }
+    .footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 4px;
+      border-top: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="head">
+      <img src="icon128.png" alt="">
+      <div class="head-text">
+        <div class="head-row">
+          <h1>VK Teams Custom Emoji</h1>
+          <span id="version" class="badge"></span>
+        </div>
+        <p class="muted">Connect any VK Teams / VK Workspace server</p>
+      </div>
+      <button id="open-tab" class="ghost" type="button" title="Open full setup page" hidden>Full page ↗</button>
+    </header>
+
+    <p id="notice" class="notice" role="status" hidden></p>
+
+    <section class="card">
+      <h2>Add VK Teams server</h2>
+      <button id="use-tab" class="current-tab" type="button" hidden></button>
+      <form id="add-form" class="card" style="padding:0;border:0;background:transparent">
+        <div class="input-row">
+          <input id="web-url" type="text" placeholder="https://webim.company.com" autocomplete="url" spellcheck="false" required>
+          <button id="connect" class="primary" type="submit">Connect</button>
+        </div>
+        <p id="derived-hint" class="muted">Paste your VK Teams web address — API URL and version are auto-detected.</p>
+        <details>
+          <summary>Advanced: custom API URL &amp; version (optional)</summary>
+          <div class="adv-grid">
+            <label class="field">API URL (auto-detected if blank)<input id="api-url" type="text" placeholder="https://u.company.com" spellcheck="false"></label>
+            <label class="field">Version<input id="api-version" type="text" placeholder="auto" inputmode="numeric" maxlength="6"></label>
+          </div>
+        </details>
+      </form>
+    </section>
+
+    <section class="card">
+      <div class="row">
+        <h2>Connected servers</h2>
+        <span id="count-badge" class="badge">0</span>
+      </div>
+      <div id="instances" class="instances"></div>
+      <p id="empty" class="empty">No servers connected yet. Enter your VK Teams URL above to start.</p>
+    </section>
+
+    <footer class="footer">
+      <span id="cache-status" class="muted">Checking emoji cache…</span>
+      <button id="sync-emoji" class="ghost" type="button">Update emojis</button>
+    </footer>
+  </main>
+  <script src="setup.js"></script>
+</body>
+</html>

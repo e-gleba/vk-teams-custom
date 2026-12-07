@@ -1,0 +1,73 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Validate manifests
+        run: |
+          jq empty chromium/manifest.json firefox/manifest.json
+          c=$(jq -r .version chromium/manifest.json)
+          f=$(jq -r .version firefox/manifest.json)
+          [ "$c" = "$f" ] || { echo "::error::version mismatch: chromium=$c firefox=$f"; exit 1; }
+          jq -e '.browser_specific_settings.gecko.id and .browser_specific_settings.gecko_android' firefox/manifest.json >/dev/null \
+            || { echo "::error::firefox/manifest.json must declare gecko.id and gecko_android"; exit 1; }
+          for d in chromium firefox; do
+            jq -r '[
+              (.content_scripts[]?.js[]? // empty),
+              (.background.service_worker // empty),
+              (.background.scripts[]? // empty),
+              ((.action.default_popup // empty) | split("?")[0]),
+              ((.options_ui.page // empty) | split("?")[0]),
+              (.icons | values[]),
+              (.action.default_icon? // {} | values[]),
+              (.web_accessible_resources[].resources[])
+            ] | unique[]' "$d/manifest.json" |
+              while read -r p; do
+                [ -f "$d/$p" ] || { echo "::error::$d/manifest.json references missing $p"; exit 1; }
+              done
+          done
+
+      - name: Verify browser copies are in sync
+        run: diff -rq -x manifest.json chromium firefox
+
+      - name: Check JavaScript syntax
+        run: |
+          for f in chromium/*.js; do node --check "$f"; done
+
+      - name: Package extensions
+        run: |
+          mkdir -p dist
+          (cd chromium && zip -qr -X ../dist/vk-teams-custom-chromium.zip .)
+          (cd firefox && zip -qr -X ../dist/vk-teams-custom-firefox.zip .)
+          cp dist/vk-teams-custom-firefox.zip dist/vk-teams-custom-firefox.xpi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: extensions
+          path: dist/*
+          retention-days: 14

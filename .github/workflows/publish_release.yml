@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag, e.g. v2.11.0'
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Validate tag and sources
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v1.2.3"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::tag $TAG already exists"; exit 1
+          fi
+          jq empty chromium/manifest.json firefox/manifest.json
+          diff -rq -x manifest.json chromium firefox
+          for f in chromium/*.js; do node --check "$f"; done
+
+      - name: Create tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      # Stamp the release version into packaged manifests only (no write-back commit needed).
+      - name: Build packages
+        run: |
+          mkdir -p dist
+          for d in chromium firefox; do
+            jq --arg v "${TAG#v}" '.version = $v' "$d/manifest.json" > "$d/manifest.tmp"
+            mv "$d/manifest.tmp" "$d/manifest.json"
+            (cd "$d" && zip -qr -X "../dist/vk-teams-custom-$d-$TAG.zip" .)
+          done
+          cp "dist/vk-teams-custom-firefox-$TAG.zip" "dist/vk-teams-custom-firefox-$TAG.xpi"
+
+      - name: Publish GitHub Release
+        run: |
+          gh release create "$TAG" dist/* \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes
