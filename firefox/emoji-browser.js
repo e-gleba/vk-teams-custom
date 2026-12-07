@@ -7,11 +7,6 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   const OVERSCAN = 3;
   const clock = { name: 'Frequently used', icon: '' };
   const shortcuts = { name: 'Quick reactions', icon: '◉' };
-  const icons = {
-    'Smileys & Emotion': '😀', 'People & Body': '👋', Component: '👩🏽‍🦰',
-    'Animals & Nature': '🐻', 'Food & Drink': '🍎', 'Travel & Places': '🚗',
-    Activities: '⚽', Objects: '💡', Symbols: '❤️', Flags: '🏳️',
-  };
   const aliases = new Map([
     ['👍', 'thumbsup like'], ['👎', 'thumbsdown dislike'], ['❤️', 'love'],
     ['🤬', 'swear cursing angry'], ['😮', 'wow surprised'], ['🤣', 'rofl lol'],
@@ -52,7 +47,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       }
       const name = key === 'Component' ? 'Skin tones & hair' : key;
       const note = key === 'Component' ? 'These are standalone modifiers. For complete emoji with skin tones or hair styles, browse People & Body.' : '';
-      return { name, entries, icon: icons[key] ?? '•', note };
+      return { name, entries, icon: entries[0]?.emoji ?? '•', note };
     });
   }
 
