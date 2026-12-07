@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Manifests are valid and versions match
+        run: |
+          jq empty chromium/manifest.json firefox/manifest.json
+          c=$(jq -r .version chromium/manifest.json)
+          f=$(jq -r .version firefox/manifest.json)
+          [ "$c" = "$f" ] || { echo "::error::version mismatch: chromium=$c firefox=$f"; exit 1; }
+
+      - name: Browser copies are in sync
+        run: diff -r -x manifest.json chromium firefox
+
+      - name: JavaScript syntax
+        run: |
+          for f in chromium/*.js; do node --check "$f"; done
+
+      - name: Files referenced by manifests exist
+        run: |
+          for d in chromium firefox; do
+            jq -r '[.content_scripts[].js[], (.icons | values[]), (.web_accessible_resources[].resources[])] | .[]' "$d/manifest.json" |
+              while read -r p; do
+                [ -f "$d/$p" ] || { echo "::error::$d/manifest.json references missing $p"; exit 1; }
+              done
+          done
+
+      - name: Package
+        run: |
+          mkdir dist
+          for d in chromium firefox; do
+            (cd "$d" && zip -qr -X "../dist/vk-teams-custom-$d.zip" .)
+          done
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extensions
+          path: dist/*.zip
+          retention-days: 14
