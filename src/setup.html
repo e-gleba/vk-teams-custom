@@ -63,16 +63,16 @@
     }
     body[data-popup] {
       min-height: 0;
-      width: 380px;
+      width: 392px;
       padding: 0;
       background: var(--surface);
       display: block;
     }
     .shell {
-      width: min(500px, 100%);
+      width: min(520px, 100%);
       display: grid;
       gap: 14px;
-      padding: 20px;
+      padding: 22px;
       border-radius: 16px;
       background: var(--surface);
       box-shadow: var(--shadow);
@@ -84,19 +84,10 @@
       box-shadow: none;
       gap: 12px;
     }
-    .head {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-    }
-    .head img {
-      width: 40px;
-      height: 40px;
-      border-radius: 10px;
-      flex: none;
-    }
+    .head { display: flex; align-items: center; gap: 12px; }
+    .head img { width: 42px; height: 42px; border-radius: 11px; flex: none; }
     .head-text { min-width: 0; flex: 1; }
-    .head-row { display: flex; align-items: center; gap: 8px; }
+    .head-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
     h1 { margin: 0; font-size: 16px; font-weight: 650; }
     h2 { margin: 0; font-size: 13px; font-weight: 600; }
     p { margin: 0; }
@@ -112,15 +103,44 @@
       font-weight: 600;
     }
     .badge.ok { background: var(--ok-soft); color: var(--ok); }
+    .badge.accent { background: var(--accent-soft); color: var(--accent); }
     .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .welcome {
+      display: grid;
+      gap: 6px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: var(--accent-soft);
+      border: 1px solid rgba(0, 119, 255, .2);
+    }
+    .welcome-title { font-size: 13.5px; font-weight: 650; color: var(--accent); }
+    .steps {
+      margin: 0;
+      padding-left: 18px;
+      display: grid;
+      gap: 2px;
+      font-size: 12.5px;
+      color: var(--text);
+    }
+    .active-pill {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 11px;
+      border-radius: 10px;
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-size: 12.5px;
+      font-weight: 500;
+    }
     .notice {
       padding: 8px 10px;
       border-radius: 10px;
       background: var(--raised);
       font-size: 12.5px;
     }
-    .notice[data-kind="error"] { background: var(--danger-soft); color: var(--danger); }
-    .notice[data-kind="ok"] { background: var(--ok-soft); color: var(--ok); }
+    .notice[data-kind="error"] { background: var(--danger-soft); color: var(--danger); font-weight: 500; }
+    .notice[data-kind="ok"] { background: var(--ok-soft); color: var(--ok); font-weight: 500; }
     .card {
       display: grid;
       gap: 10px;
@@ -170,6 +190,7 @@
       color: #fff;
     }
     .primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .sm { min-height: 28px; padding: 3px 10px; font-size: 12px; border-radius: 8px; }
     .ghost {
       border-color: transparent;
       background: transparent;
@@ -179,24 +200,15 @@
       font-size: 12px;
     }
     .ghost:hover:not(:disabled) { background: var(--raised); color: var(--text); }
-    .danger { color: var(--danger); border-color: transparent; background: transparent; padding: 4px 8px; min-height: 28px; font-size: 12px; }
-    .danger:hover:not(:disabled) { background: var(--danger-soft); }
-    .current-tab {
-      justify-content: flex-start;
-      width: 100%;
-      padding: 7px 10px;
+    .danger {
+      color: var(--danger);
       border-color: transparent;
-      background: var(--accent-soft);
-      color: var(--accent);
-      font-size: 12.5px;
-      text-align: left;
+      background: transparent;
+      padding: 4px 8px;
+      min-height: 28px;
+      font-size: 12px;
     }
-    .current-tab:hover:not(:disabled) { background: var(--accent-soft); filter: brightness(.95); }
-    .current-tab[data-connected] {
-      background: var(--ok-soft);
-      color: var(--ok);
-      cursor: default;
-    }
+    .danger:hover:not(:disabled) { background: var(--danger-soft); }
     details summary {
       cursor: pointer;
       color: var(--muted);
@@ -210,8 +222,8 @@
       margin-top: 8px;
     }
     .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
-    .instances { display: grid; gap: 8px; }
-    .instance {
+    .list { display: grid; gap: 7px; }
+    .item {
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -221,23 +233,36 @@
       border-radius: 10px;
       background: var(--surface);
     }
-    .instance-info { min-width: 0; display: grid; gap: 2px; }
-    .instance-host {
+    .item[data-highlight] {
+      border-color: rgba(0, 119, 255, .32);
+      background: var(--surface);
+    }
+    .item-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
+    .fav {
+      width: 20px;
+      height: 20px;
+      border-radius: 5px;
+      flex: none;
+      object-fit: contain;
+      background: var(--raised);
+    }
+    .item-info { min-width: 0; display: grid; gap: 1px; }
+    .item-host {
       font-size: 13px;
       font-weight: 600;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .instance-meta {
+    .item-meta {
       font-size: 11.5px;
       color: var(--muted);
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
     }
-    .instance-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-    .empty { padding: 6px 0; text-align: center; color: var(--muted); font-size: 12.5px; }
+    .item-actions { display: flex; align-items: center; gap: 4px; flex: none; }
+    .empty { padding: 4px 0; text-align: center; color: var(--muted); font-size: 12.5px; }
     .footer {
       display: flex;
       align-items: center;
@@ -259,14 +284,37 @@
         </div>
         <p class="muted">Connect any VK Teams / VK Workspace server</p>
       </div>
-      <button id="open-tab" class="ghost" type="button" title="Open full setup page" hidden>Full page ↗</button>
+      <button id="open-tab" class="ghost" type="button" title="Open full setup window" hidden>Full page ↗</button>
     </header>
 
+    <section id="welcome" class="welcome" hidden>
+      <p class="welcome-title">Quick setup — connect your VK Teams server</p>
+      <ol class="steps">
+        <li>Click <strong>Enable</strong> on a detected VK Teams tab below, or paste your server URL.</li>
+        <li>Approve access for that site — the emoji reaction button appears in chat immediately.</li>
+      </ol>
+    </section>
+
+    <div id="active-tab-pill" class="active-pill" hidden></div>
     <p id="notice" class="notice" role="status" hidden></p>
 
+    <section id="detected-card" class="card" hidden>
+      <div class="row">
+        <div class="head-row">
+          <h2>Open tabs detected</h2>
+          <span id="detected-badge" class="badge accent">0</span>
+        </div>
+        <button id="rescan" class="ghost" type="button" title="Rescan open tabs">↻ Rescan</button>
+      </div>
+      <div id="suggested-tabs" class="list"></div>
+      <details id="other-tabs-box" hidden>
+        <summary id="other-tabs-summary">Other open tabs</summary>
+        <div id="other-tabs" class="list" style="margin-top:8px"></div>
+      </details>
+    </section>
+
     <section class="card">
-      <h2>Add VK Teams server</h2>
-      <button id="use-tab" class="current-tab" type="button" hidden></button>
+      <h2>Add server manually</h2>
       <form id="add-form" class="card" style="padding:0;border:0;background:transparent">
         <div class="input-row">
           <input id="web-url" type="text" placeholder="https://webim.company.com" autocomplete="url" spellcheck="false" required>
@@ -288,8 +336,8 @@
         <h2>Connected servers</h2>
         <span id="count-badge" class="badge">0</span>
       </div>
-      <div id="instances" class="instances"></div>
-      <p id="empty" class="empty">No servers connected yet. Enter your VK Teams URL above to start.</p>
+      <div id="instances" class="list"></div>
+      <p id="empty" class="empty">No servers connected yet. Enable a detected tab or paste your VK Teams URL above.</p>
     </section>
 
     <footer class="footer">
