@@ -1,25 +1,26 @@
 # VK Teams Custom Emoji
 
-An extension that lets you build and use named reaction presets in [VK Teams](https://webim.lesta.group/). Both browser editions work without a build step, dependencies, or a background worker.
+An extension that lets you react with the full emoji catalog or a custom list in [VK Teams](https://webim.lesta.group/). Both browser editions work without a build step, dependencies, or a background worker.
 
 ## Install or update
 
 - **Chrome / Chromium** (or Edge): Open `chrome://extensions/` (or `edge://extensions/`), enable **Developer mode**, and load the `chromium/` folder unpacked. If it’s already installed, click **Reload**.
 - **Firefox:** Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…**, and select `firefox/manifest.json`. If it’s already loaded, click **Reload**. Firefox removes temporary add-ons when it restarts.
 
-Refresh any open VK Teams tabs after installing or reloading the extension. Version **2.7.0** has no toolbar popup; open it from a message in chat.
+Refresh any open VK Teams tabs after installing or reloading the extension. Open the picker from a message in chat; there’s no toolbar popup.
 
-## React using a preset
+## React with any emoji
 
-Hover over a message in VK Teams and click **Browse emoji reactions**. Choose a preset in the **React** tab and click one of its emoji. The request sends the chosen emoji and the entire preset, in order, without truncating it or adding emoji from another preset.
+Hover over a message and click **Browse emoji reactions**. Search is always at the top: type a name, paste an emoji, or enter a shortcode such as `:thumbsup:` or `:rofl:`. Use the category icons to narrow the results, or scroll to browse. The picker keeps the same size even when only a few emoji match. **Skin tones & hair** contains nine standalone Unicode modifiers; full emoji with skin-tone and hair variants are listed separately in **People & Body**.
 
-The preset sent with the first reaction applies to that message. The built-in VK Teams picker shows up to the first six emoji from that preset. With the extension, you can pick from the full preset used on that message. Switching presets in the extension does not change a preset already set on a message.
+## Choose what’s available and what’s visible
 
-VK Teams decides which reactions to accept and may impose limits on very large lists. If a request isn’t confirmed, the picker stays open and shows the response code when available.
+- **Available emoji** determines what can be used. **All emoji** is the default. Choose a preset to limit the list to that pack.
+- **Visible preset** sets the first six shortcuts shown in VK Teams’ built-in picker, including for people without the extension. The built-in **Default** pack is 👍 👎 ❤️ 🤬 😮 🤣. With **All emoji** enabled, you can choose any preset with at least six emoji. If you limit availability to a preset, the separate visible setting is disabled and VK Teams uses the first six (or fewer) from that preset.
 
-## Create or edit presets
+In **Settings → Presets**, click **New preset** to copy the current visible pack, or select one of your existing presets to edit. Use the catalog to toggle emoji, or clear the list and add them in the order you want. Saving a preset doesn’t activate it; select it under **Available emoji** or **Visible preset**. Upgrading removes unchanged old starter packs but keeps custom and edited ones.
 
-Open **Settings** inside the same picker. Select a preset to edit or click **New**. Use the catalog to add emoji and click emoji in the preset to remove them. Name the preset and click **Save**. There’s no extension-imposed limit on the number of emoji in a preset. An existing custom reaction list is imported as **My reactions** if it differs from the default.
+Clicking an emoji sends one reaction and the full allowed list, with the native shortcuts first. Search doesn’t change that list. The first reaction sets the list for that message; changing the settings won’t update existing messages. VK Teams controls what it accepts and may limit large lists.
 
 ## Repository layout
 

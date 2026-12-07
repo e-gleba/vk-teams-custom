@@ -1,40 +1,50 @@
-// Named reaction presets are kept in this browser profile.
+// Store preset choices independently of the built-in Default pack.
 globalThis.VK_TEAMS_REACTIONS = (() => {
   'use strict';
 
   const storage = (globalThis.browser ?? globalThis.chrome).storage;
   const KEY = 'reactionPresets';
   const LEGACY_KEY = 'customReactions';
-  const defaults = [
-    { id: 'default', name: 'Default', emojis: ['👍', '🤡', '🤦', '🔥', '💩', '✨'] },
-    { id: 'work', name: 'Work', emojis: ['✅', '❌', '⚠️', '📌', '💡', '🎯'] },
-    { id: 'positive', name: 'Positive', emojis: ['❤️', '😂', '😍', '🎉', '👏', '🔥'] },
-    { id: 'memes', name: 'Memes', emojis: ['🤡', '💀', '🗿', '☠️', '👁️', '🤨'] },
-  ];
+  const ALL = 'all';
+  const NATIVE_SLOTS = 6;
+  const base = Object.freeze({ id: 'base', name: 'Default', emojis: Object.freeze(['👍', '👎', '❤️', '🤬', '😮', '🤣']) });
 
-  function emojiList(value) {
-    return Array.isArray(value) ? [...new Set(value.filter((emoji) => typeof emoji === 'string' && emoji.trim()))] : [];
-  }
+  // Drop only unchanged starter packs when upgrading; keep any renamed or edited packs.
+  const retired = new Map([
+    ['default', ['Default', '👍', '🤡', '🤦', '🔥', '💩', '✨']],
+    ['work', ['Work', '✅', '❌', '⚠️', '📌', '💡', '🎯']],
+    ['positive', ['Positive', '❤️', '😂', '😍', '🎉', '👏', '🔥']],
+    ['memes', ['Memes', '🤡', '💀', '🗿', '☠️', '👁️', '🤨']],
+  ]);
+  const sameList = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
+  const emojiList = (value) => Array.isArray(value)
+    ? [...new Set(value.filter((emoji) => typeof emoji === 'string').map((emoji) => emoji.trim()).filter(Boolean))]
+    : [];
 
   function normalize(value, legacy) {
+    const migrating = value?.availableId === undefined;
     const presets = new Map();
-    if (Array.isArray(value?.presets)) {
-      for (const preset of value.presets) {
-        if (typeof preset?.id !== 'string' || typeof preset.name !== 'string') continue;
-        const name = preset.name.trim();
-        const emojis = emojiList(preset.emojis);
-        if (name && emojis.length) presets.set(preset.id, { id: preset.id, name, emojis });
+    for (const preset of Array.isArray(value?.presets) ? value.presets : []) {
+      const { id, name } = preset ?? {};
+      if (typeof id !== 'string' || !id || id === ALL || id === base.id || typeof name !== 'string' || !name.trim()) continue;
+      const emojis = emojiList(preset.emojis);
+      if (!emojis.length || (migrating && retired.has(id) && sameList([name.trim(), ...emojis], retired.get(id)))) continue;
+      presets.set(id, { id, name: name.trim(), emojis });
+    }
+    let availableId = migrating ? value?.activeId : value.availableId;
+    if (value === undefined) {
+      const emojis = emojiList(legacy);
+      if (emojis.length && !sameList(emojis, retired.get('default').slice(1))) {
+        availableId = 'imported';
+        presets.set(availableId, { id: availableId, name: 'My reactions', emojis });
       }
     }
-    if (presets.size) {
-      const activeId = presets.has(value.activeId) ? value.activeId : presets.keys().next().value;
-      return { activeId, presets: [...presets.values()] };
-    }
-    const emojis = emojiList(legacy);
-    const sameAsDefault = emojis.length === defaults[0].emojis.length && emojis.every((emoji, i) => emoji === defaults[0].emojis[i]);
-    return emojis.length && !sameAsDefault
-      ? { activeId: 'imported', presets: [...defaults, { id: 'imported', name: 'My reactions', emojis }] }
-      : { activeId: 'default', presets: defaults };
+    const visibleId = value?.visibleId;
+    return {
+      availableId: availableId === base.id || presets.has(availableId) ? availableId : ALL,
+      visibleId: presets.get(visibleId)?.emojis.length >= NATIVE_SLOTS ? visibleId : base.id,
+      presets: [...presets.values()],
+    };
   }
 
   let state = normalize();
@@ -47,15 +57,16 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
   });
 
   const ready = storage.local.get([KEY, LEGACY_KEY]).then(async (stored) => {
+    const value = stored[KEY];
     let legacy = stored[LEGACY_KEY];
-    if (stored[KEY] === undefined && legacy === undefined) {
+    if (value === undefined && legacy === undefined) {
       legacy = (await storage.sync.get(LEGACY_KEY).catch(() => ({})))[LEGACY_KEY];
     }
-    if (!changed) state = normalize(stored[KEY], legacy);
+    if (!changed) state = normalize(value, legacy);
   }).catch(() => {});
 
   return {
-    ready,
+    ALL, NATIVE_SLOTS, base, sameList, ready,
     get value() { return state; },
     async save(value) {
       const next = normalize(value);

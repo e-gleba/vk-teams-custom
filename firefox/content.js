@@ -52,8 +52,8 @@
       aimsid = getAimsid();
       if (!aimsid) return 'Your VK Teams session could not be found. Sign in again and retry.';
     }
-    // Send the selected preset verbatim, including its order and full length.
-    if (!reactions.includes(reaction)) return 'Choose an emoji from the selected preset.';
+    // Send the full allowed list, independent of the picker’s current page or search.
+    if (!reactions.includes(reaction)) return 'Choose an emoji from the available list.';
     // Keep the numeric message ID as text to avoid rounding large IDs before serialization.
     const envelope = JSON.stringify({ reqId: crypto.randomUUID(), aimsid });
     const params = JSON.stringify({ chatId, reactions, reaction });

@@ -1,10 +1,10 @@
-// The shadow root keeps the picker independent of VK Teams styles.
+// In-chat picker and preset settings, isolated from VK Teams styles.
 globalThis.VK_TEAMS_CHAT_PICKER = (() => {
   'use strict';
 
   const store = globalThis.VK_TEAMS_REACTIONS;
-  const emojiBrowser = globalThis.VK_TEAMS_EMOJI;
-  const PAGE_SIZE = 8;
+  const emoji = globalThis.VK_TEAMS_EMOJI;
+  const { ALL, NATIVE_SLOTS, base, sameList } = store;
   let active;
   let styles;
 
@@ -16,340 +16,346 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         all: initial;
         position: fixed;
         z-index: 10000;
-        width: min(376px, calc(100vw - 16px));
+        width: min(408px, calc(100vw - 16px));
         color-scheme: light dark;
         font: 14px/1.4 system-ui, sans-serif;
-        color: #162133;
+        color: #182230;
         --surface: #fff;
-        --border: #ccd5e2;
-        --hover: #e5efff;
-        --accent: #1b54ba;
+        --muted: #596778;
+        --border: #dce2e9;
+        --raised: #f2f5f8;
+        --accent: #1558ad;
+        --selected: #e4effc;
+        --emoji-font: "VK Teams Picker Emoji", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
       }
       @media (prefers-color-scheme: dark) {
-        :host { color: #edf2fa; --surface: #202736; --border: #49566a; --hover: #2b4062; --accent: #9cc3ff; }
+        :host {
+          color: #edf2fa; --surface: #202733; --muted: #aab7c8; --border: #3b495b;
+          --raised: #2b3442; --accent: #a7ccff; --selected: #2d435e;
+        }
       }
       * { box-sizing: border-box; }
       [hidden] { display: none !important; }
+      h2, p { margin: 0; }
+      h2 { font-size: 14px; }
       .panel {
-        display: grid;
+        display: flex;
+        flex-direction: column;
         gap: 8px;
-        max-height: calc(100vh - 16px);
+        height: min(450px, calc(100dvh - 16px));
         overflow: auto;
         overscroll-behavior: contain;
         padding: 12px;
         border: 1px solid var(--border);
-        border-radius: 12px;
+        border-radius: 16px;
         background: var(--surface);
         box-shadow: 0 8px 28px #0003;
       }
-      h2, p { margin: 0; }
-      h2 { font-size: 14px; }
-      .tabs, .compact, .pager { display: flex; align-items: center; gap: 6px; }
-      .tabs { border-bottom: 1px solid var(--border); padding-bottom: 6px; }
-      .tabs button { flex: 1; border-color: transparent; }
-      .compact { justify-content: space-between; }
-      .section { display: grid; gap: 8px; }
-      .preset { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-      .hint, .notice { font-size: 12px; }
-      .notice { padding: 6px 8px; border: 1px solid var(--border); border-radius: 7px; }
+      .section, .browser { display: grid; gap: 8px; min-width: 0; }
+      #reaction-browser { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+      #reaction-browser > :not(.emoji-scroll), .header, .notice { flex-shrink: 0; }
+      #settings { flex: 1; align-content: start; min-height: 0; overflow: auto; padding: 3px; }
+      .header, .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .row { flex-wrap: wrap; }
+      .hint { color: var(--muted); font-size: 12px; }
+      .notice { padding: 6px 8px; background: var(--raised); border-radius: 8px; font-size: 12px; }
       .notice[data-error] { border-inline-start: 3px solid #d47534; }
-      .pager button { min-width: 28px; min-height: 26px; padding: 1px 5px; }
-      .filters { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 135px); gap: 6px; }
+      .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 8px; }
+      .field { display: grid; gap: 4px; font-weight: 600; }
+      .card { display: grid; gap: 8px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; }
       button, input, select {
         min-width: 0;
-        min-height: 32px;
+        min-height: 34px;
         padding: 4px 8px;
         border: 1px solid var(--border);
-        border-radius: 7px;
+        border-radius: 8px;
         color: inherit;
         background: var(--surface);
         font: inherit;
       }
       button, select { cursor: pointer; }
-      button:not(:disabled):hover, button[aria-pressed="true"] { background: var(--hover); }
-      button[aria-pressed="true"] { border-color: var(--accent); }
+      button:not(:disabled):hover { background: var(--raised); }
+      button[aria-pressed="true"], .primary { color: var(--accent); background: var(--selected); }
       button:disabled, input:disabled, select:disabled { cursor: default; opacity: .55; }
       :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-      .grid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 3px; }
+      .search {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding-inline: 10px 4px;
+        background: var(--raised);
+        border-radius: 10px;
+        color: var(--muted);
+      }
+      .search svg { width: 18px; flex: none; }
+      .search input { flex: 1; border: 0; background: transparent; color: inherit; }
+      .search:focus-within { outline: 2px solid var(--accent); }
+      .search input:focus { outline: 0; color: var(--accent); }
+      .categories { display: flex; gap: 3px; overflow-x: auto; padding: 3px; scrollbar-width: thin; }
+      .categories .emoji { flex: 1 0 33px; font-size: 18px; }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(38px, 100%), 1fr)); gap: 2px; }
       .emoji {
         height: 36px;
         overflow: hidden;
         padding: 0;
         border-color: transparent;
-        font: 23px/1 "VK Teams Picker Emoji", "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+        font: 23px/1 var(--emoji-font);
       }
-      .emoji.removable { position: relative; }
-      .remove-badge {
-        position: absolute;
-        inset-block-start: 0;
-        inset-inline-end: 0;
-        display: grid;
-        place-items: center;
-        width: 15px;
-        height: 15px;
-        border-radius: 50%;
-        color: #fff;
-        background: #b3261e;
-        font: 600 12px/1 system-ui, sans-serif;
-        opacity: 0;
-        pointer-events: none;
-      }
-      .removable:hover .remove-badge, .removable:focus-visible .remove-badge { opacity: 1; }
-      @media (hover: none) { .remove-badge { opacity: 1; } }
-      #name { width: 100%; }
-      #catalog-scroll { max-height: min(198px, 30vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
-      @media (max-width: 315px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+      .emoji-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 3px; }
+      #editor-browser .emoji-scroll { height: min(170px, 28dvh); }
+      .group-title { margin: 8px 0 4px; color: var(--muted); font-size: 12px; }
+      .group-title:first-child { margin-top: 2px; }
+      .group-note { margin-bottom: 8px; }
+      .empty { display: grid; place-content: center; min-height: 100%; padding: 14px 8px; text-align: center; }
+      .more { display: block; margin: 8px auto 2px; }
+      .preview { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 30px; }
+      .preview span { padding-inline: 3px; font: 22px/1.2 var(--emoji-font); }
+      .preview button { width: 36px; }
+      .actions { display: flex; flex-wrap: wrap; gap: 6px; }
     `);
     return styles;
   }
 
   function close(restoreFocus = false) {
     if (!active) return;
-    const { host, anchor, observer } = active;
+    const { host, anchor, observer, cleanup } = active;
     active = null;
+    cleanup();
     observer.disconnect();
-    document.removeEventListener('pointerdown', onOutsidePointerDown, true);
+    document.removeEventListener('pointerdown', outside, true);
+    document.removeEventListener('scroll', reposition, true);
     window.removeEventListener('resize', position);
     host.remove();
     anchor.setAttribute('aria-expanded', 'false');
     if (restoreFocus && anchor.isConnected) anchor.focus();
   }
 
-  function onOutsidePointerDown(event) {
+  function outside(event) {
     const path = event.composedPath();
     if (active && !path.includes(active.host) && !path.includes(active.anchor)) close();
+  }
+
+  function reposition(event) {
+    if (active && !event.composedPath().includes(active.host)) position();
   }
 
   function position() {
     if (!active) return;
     const { host, anchor } = active;
-    const anchorRect = anchor.getBoundingClientRect();
-    if (anchorRect.width && anchorRect.height) active.anchorRect = anchorRect;
-    const rect = active.anchorRect;
+    if (!anchor.isConnected) return close();
+    const rect = anchor.getBoundingClientRect();
+    if (rect.width && rect.height) active.anchorRect = rect;
     const { width, height } = host.getBoundingClientRect();
-    const right = window.innerWidth - width - 8;
-    const left = rect.right + 8 <= right ? rect.right + 8 : rect.left - width - 8;
-    host.style.left = `${Math.max(8, Math.min(left, right))}px`;
-    host.style.top = `${Math.max(8, Math.min(rect.top, window.innerHeight - height - 8))}px`;
+    const maxLeft = window.innerWidth - width - 8;
+    const edge = active.anchorRect;
+    const left = edge.right + 8 <= maxLeft ? edge.right + 8 : edge.left - width - 8;
+    host.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
+    host.style.top = `${Math.max(8, Math.min(edge.top, window.innerHeight - height - 8))}px`;
   }
 
-  function mountList(grid, pager, onPick, editing = false) {
-    pager.innerHTML = `
-      <button type="button" aria-label="Previous preset emoji">‹</button>
-      <span class="hint" aria-live="polite"></span>
-      <button type="button" aria-label="Next preset emoji">›</button>
-    `;
-    const [previous, count, next] = pager.children;
-    let items = [];
-    let page = 0;
-    function paint() {
-      const last = Math.max(0, Math.ceil(items.length / PAGE_SIZE) - 1);
-      page = Math.max(0, Math.min(page, last));
-      const start = page * PAGE_SIZE;
-      grid.replaceChildren(...items.slice(start, start + PAGE_SIZE).map((emoji, index) => {
-        const item = emojiBrowser.button(emoji, editing ? `Remove ${emojiBrowser.nameOf(emoji)}` : undefined);
-        if (editing) {
-          item.classList.add('removable');
-          const badge = document.createElement('span');
-          badge.className = 'remove-badge';
-          badge.setAttribute('aria-hidden', 'true');
-          badge.textContent = '×';
-          item.append(badge);
-        }
-        item.addEventListener('click', () => {
-          onPick(emoji);
-          if (editing && !item.isConnected) (grid.children[index] ?? grid.lastElementChild ?? grid.getRootNode().getElementById('search'))?.focus();
-        });
-        return item;
-      }));
-      pager.hidden = last === 0;
-      previous.disabled = page === 0;
-      next.disabled = page === last;
-      count.textContent = `${page + 1} / ${last + 1}`;
-    }
-    previous.addEventListener('click', () => { page--; paint(); });
-    next.addEventListener('click', () => { page++; paint(); });
-    return (values, location) => {
-      items = values;
-      if (location === 'first') page = 0;
-      if (location === 'last') page = Math.ceil(items.length / PAGE_SIZE) - 1;
-      paint();
-    };
-  }
-
-  function toggle(anchor, onPick) {
+  function toggle(anchor, send) {
     const alreadyOpen = active?.anchor === anchor;
     close();
     if (alreadyOpen) return;
-    void emojiBrowser.loadFont();
+    void emoji.loadFont();
 
     const host = document.createElement('div');
     host.className = 'vk-custom-emoji-picker';
     const root = host.attachShadow({ mode: 'open' });
     root.adoptedStyleSheets = [pickerStyles()];
     root.innerHTML = `
-      <section class="panel" role="dialog" aria-label="Choose an emoji reaction">
-        <div class="tabs" role="group" aria-label="Picker mode">
-          <button id="react-tab" type="button" aria-pressed="true">React</button>
-          <button id="settings-tab" type="button" aria-pressed="false" disabled>Settings</button>
-        </div>
-        <div class="preset">
-          <label for="preset">Preset</label><select id="preset" disabled></select>
-          <button id="new" type="button" hidden>New</button>
-        </div>
-        <p id="status" class="notice" role="status">Loading presets…</p>
-        <div id="react" class="section">
-          <div class="compact"><span id="reaction-count" class="hint"></span><div id="quick-pages" class="pager" hidden></div></div>
-          <div id="quick" class="grid"></div>
-          <p class="hint">The first reaction sets the preset for this message. VK Teams’ built-in picker shows up to the first 6 emoji; the extension can pick from the full preset used on that message.</p>
-        </div>
+      <section id="panel" class="panel" role="dialog" aria-labelledby="title" tabindex="-1">
+        <header class="header"><h2 id="title">Emoji reactions</h2><button id="mode" type="button" disabled>Settings</button></header>
+        <p id="status" class="notice" role="status">Loading reactions…</p>
+        <div id="reaction-browser" class="browser" hidden></div>
         <div id="settings" class="section" hidden>
-          <input id="name" type="text" aria-label="Preset name" placeholder="Preset name" maxlength="48">
-          <div class="compact"><h2 id="draft-title">Preset emoji</h2><div id="draft-pages" class="pager"></div></div>
-          <div id="draft" class="grid"></div>
-          <p class="hint">Put the emoji everyone should see first. Click an emoji above to remove it, or pick one from the catalog to add it.</p>
-          <div class="compact">
-            <button id="delete" type="button">Delete</button>
-            <div><button id="clear" type="button">Clear</button> <button id="discard" type="button">Discard</button> <button id="save" type="button">Save</button></div>
+          <div class="choices">
+            <label class="field">Available emoji<select id="available"></select></label>
+            <label class="field">Visible preset<select id="visible" aria-describedby="visibility-hint"></select></label>
           </div>
-          <h2>Emoji catalog</h2>
-          <div class="filters">
-            <input id="search" type="search" aria-label="Search emoji" placeholder="Search emoji…">
-            <select id="category" aria-label="Emoji category"><option value="">All categories</option></select>
-          </div>
-          <div class="compact">
-            <p id="results" class="hint" role="status"></p>
-            <div id="catalog-pages" class="pager" hidden>
-              <button id="catalog-prev" type="button" aria-label="Previous catalog page">‹</button>
-              <button id="catalog-next" type="button" aria-label="Next catalog page">›</button>
+          <section class="card" aria-label="Built-in VK Teams picker preview">
+            <h2>Shown in VK Teams’ built-in picker</h2>
+            <div id="native-preview" class="preview"></div>
+            <p id="visibility-hint" class="hint"></p>
+            <p class="hint">Applies when you add the first reaction to a message.</p>
+          </section>
+          <section class="card" aria-labelledby="presets-title">
+            <div class="row"><h2 id="presets-title">Presets</h2><button id="new" type="button">New preset</button></div>
+            <select id="manage" aria-label="Preset to edit"></select>
+            <div id="default-pack" class="section">
+              <div id="default-preview" class="preview"></div>
+              <p class="hint">Default is built in. Create a new preset to customize your shortcuts.</p>
             </div>
-          </div>
-          <div id="catalog-scroll"><div id="emoji-grid" class="grid"></div></div>
+            <div id="editor" class="section" hidden>
+              <input id="name" type="text" aria-label="Preset name" placeholder="Preset name" maxlength="48">
+              <p id="draft-title" class="hint"></p>
+              <div id="draft-preview" class="preview"></div>
+              <p class="hint">The first six added are shown in the built-in picker. Click emoji to toggle them.</p>
+              <div class="row">
+                <button id="delete" type="button">Delete</button>
+                <div class="actions"><button id="clear" type="button">Clear</button><button id="discard" type="button">Discard</button><button id="save" type="button" class="primary">Save preset</button></div>
+              </div>
+              <div id="editor-browser" class="browser"></div>
+            </div>
+          </section>
         </div>
-      </section>
-    `;
+      </section>`;
     const $ = (id) => root.getElementById(id);
-    const preset = $('preset');
+    const panel = $('panel');
+    const mode = $('mode');
+    const available = $('available');
+    const visible = $('visible');
+    const manage = $('manage');
     const name = $('name');
     const status = $('status');
-    const deleteButton = $('delete');
     let state = store.value;
-    let ready = false;
-    let editing = false;
+    let settings = false;
     let busy = false;
-    let draftId;
+    let managedId = base.id;
     let draft = new Set();
     let confirmingDelete = false;
-    let refreshCatalog;
+    let reactions;
+    let catalog;
 
-    const currentPreset = () => state.presets.find(({ id }) => id === state.activeId);
-    const dirty = () => {
-      const saved = currentPreset();
-      return draftId !== saved.id || name.value.trim() !== saved.name || draft.size !== saved.emojis.length ||
-        [...draft].some((emoji, i) => emoji !== saved.emojis[i]);
-    };
-    const renderReact = mountList($('quick'), $('quick-pages'), pick);
-    const renderDraft = mountList($('draft'), $('draft-pages'), toggleEmoji, true);
+    const presets = () => [base, ...state.presets];
+    const find = (id) => state.presets.find((preset) => preset.id === id) ?? base;
+    const showsAll = () => state.availableId === ALL;
+    const nativePreset = () => find(showsAll() ? state.visibleId : state.availableId);
+    const managedPreset = () => find(managedId);
+    const modified = () => settings && (managedId === null || name.value.trim() !== managedPreset().name || !sameList([...draft], managedPreset().emojis));
 
-    function showStatus(text, error = false) {
+    function notify(text = '', error = false) {
       status.textContent = text;
       status.hidden = !text;
       status.toggleAttribute('data-error', error);
     }
 
     function updateControls() {
-      const modified = editing && dirty();
-      preset.disabled = !ready || busy || modified;
-      $('react-tab').disabled = busy || modified;
-      $('settings-tab').disabled = !ready || busy;
-      $('new').disabled = busy || modified;
+      const dirty = modified();
+      mode.disabled = busy || dirty;
+      available.disabled = manage.disabled = $('new').disabled = busy || dirty;
+      visible.disabled = busy || dirty || !showsAll();
       name.disabled = busy;
-      $('save').disabled = busy || !modified || !draft.size || !name.value.trim();
-      $('discard').disabled = busy || !modified;
+      $('save').disabled = busy || !dirty || !name.value.trim() || !draft.size;
+      $('discard').disabled = busy || !dirty;
       $('clear').disabled = busy || !draft.size;
-      deleteButton.disabled = busy || modified || state.presets.length < 2;
-      deleteButton.textContent = confirmingDelete ? 'Confirm delete' : 'Delete';
+      $('delete').hidden = managedId === null;
+      $('delete').disabled = busy || dirty;
+      $('delete').textContent = confirmingDelete ? 'Confirm delete' : 'Delete';
     }
 
-    function renderPresets() {
-      preset.replaceChildren(...state.presets.map(({ id, name: label }) => new Option(label, id)));
-      if (editing && draftId === null) preset.add(new Option('New preset', ''));
-      preset.value = editing && draftId === null ? '' : state.activeId;
-      $('reaction-count').textContent = `${currentPreset().emojis.length.toLocaleString()} emoji in this preset`;
-      renderReact(currentPreset().emojis, 'first');
-      updateControls();
+    function options(select, choices, selected, disabled = () => false) {
+      select.replaceChildren(...choices.map(({ id, name: label, emojis }) => {
+        const option = new Option(label, id, false, selected === id);
+        option.disabled = disabled(emojis);
+        if (option.disabled) option.textContent += ` (needs ${NATIVE_SLOTS})`;
+        return option;
+      }));
     }
 
-    function renderEditor(location) {
-      $('draft-title').textContent = `Preset emoji · ${draft.size.toLocaleString()}`;
-      renderDraft([...draft], location);
-      refreshCatalog?.();
-      updateControls();
+    function renderChoices() {
+      const all = showsAll();
+      const list = presets();
+      const pack = nativePreset();
+      options(available, [{ id: ALL, name: 'All emoji' }, ...list], state.availableId);
+      options(visible, list, pack.id, (items) => all && items.length < NATIVE_SLOTS);
+      $('visibility-hint').textContent = all
+        ? `All emoji stay available. Choose a preset with at least ${NATIVE_SLOTS} emoji to set the shortcuts.`
+        : 'When availability is limited, the same preset supplies the shortcuts.';
+      renderPreview($('native-preview'), pack.emojis);
     }
 
-    function resetDraft() {
-      const saved = currentPreset();
-      draftId = saved.id;
-      name.value = saved.name;
-      draft = new Set(saved.emojis);
-      confirmingDelete = false;
-      if (editing) renderEditor('first');
+    function renderPreview(container, items) {
+      container.replaceChildren(...items.slice(0, NATIVE_SLOTS).map((item) => {
+        const span = document.createElement('span');
+        span.textContent = item;
+        return span;
+      }));
     }
 
-    function toggleEmoji(emoji) {
-      if (busy) return;
-      const added = !draft.delete(emoji);
-      if (added) draft.add(emoji);
-      confirmingDelete = false;
-      showStatus('');
-      renderEditor(added ? 'last' : undefined);
-    }
-
-    function setMode(next) {
-      editing = next;
-      $('react-tab').setAttribute('aria-pressed', String(!editing));
-      $('settings-tab').setAttribute('aria-pressed', String(editing));
-      $('react').hidden = editing;
-      $('settings').hidden = !editing;
-      $('new').hidden = !editing;
-      showStatus('');
-      resetDraft();
-      if (editing && !refreshCatalog) {
-        refreshCatalog = emojiBrowser.mount({
-          search: $('search'), category: $('category'), scroll: $('catalog-scroll'), grid: $('emoji-grid'),
-          pager: $('catalog-pages'), previous: $('catalog-prev'), next: $('catalog-next'), status: $('results'),
-          onPick: toggleEmoji, isSelected: (emoji) => draft.has(emoji),
+    function renderDraft() {
+      const items = [...draft];
+      $('draft-title').textContent = `${items.length.toLocaleString()} selected · First ${Math.min(items.length, NATIVE_SLOTS)} shown below`;
+      $('draft-preview').replaceChildren(...items.slice(0, NATIVE_SLOTS).map((item, index) => {
+        const button = emoji.button(item, `Remove ${item}`);
+        button.addEventListener('click', () => {
+          if (busy) return;
+          toggleEmoji(item);
+          ($('draft-preview').children[index] ?? $('draft-preview').lastElementChild ?? catalog.search).focus();
         });
-      }
-      renderPresets();
+        return button;
+      }));
+      catalog?.refreshSelection();
+      updateControls();
     }
 
-    async function persist(next, message = '') {
+    function selectManaged(id) {
+      managedId = id;
+      const preset = id === null ? nativePreset() : managedPreset();
+      name.value = id === null ? '' : preset.name;
+      draft = new Set(preset.emojis);
+      confirmingDelete = false;
+      const list = presets();
+      if (id === null) list.push({ id: '', name: 'New preset' });
+      options(manage, list, id ?? '');
+      const editable = id !== base.id;
+      $('editor').hidden = !editable;
+      $('default-pack').hidden = editable;
+      if (editable && !catalog) {
+        catalog = emoji.mount($('editor-browser'), {
+          label: 'Search emoji to add to the preset', onPick: toggleEmoji, isSelected: (item) => draft.has(item),
+        });
+        catalog.setPack([]);
+      }
+      if (editable) renderDraft();
+      else updateControls();
+    }
+
+    function toggleEmoji(item) {
+      if (busy) return;
+      if (!draft.delete(item)) draft.add(item);
+      confirmingDelete = false;
+      notify();
+      renderDraft();
+    }
+
+    function renderReactions() {
+      const all = showsAll();
+      const preset = nativePreset();
+      reactions.setPack(all ? preset.emojis.slice(0, NATIVE_SLOTS) : preset.emojis, {
+        full: all, name: all ? 'Quick reactions' : preset.name,
+      });
+    }
+
+    async function persist(patch, message, nextManaged) {
       busy = true;
       updateControls();
       try {
-        state = await store.save(next);
-        resetDraft();
-        showStatus(message);
+        state = await store.save({ ...store.value, ...patch });
+        if (active?.host !== host) return;
+        renderChoices();
+        if (nextManaged !== undefined) selectManaged(nextManaged);
+        renderReactions();
+        notify(message);
       } catch {
-        confirmingDelete = false;
-        showStatus('Could not save presets. Try again.', true);
+        renderChoices();
+        notify('Could not save settings. Try again.', true);
       } finally {
         busy = false;
-        renderPresets();
+        updateControls();
       }
     }
 
-    async function pick(emoji) {
-      if (busy || !ready || editing) return;
-      const { emojis } = currentPreset();
-      if (!emojis.includes(emoji)) return;
+    async function pick(item) {
+      if (busy || settings) return;
+      const pack = nativePreset().emojis;
+      const payload = showsAll() ? emoji.withCatalog(pack.slice(0, NATIVE_SLOTS)) : pack;
       busy = true;
       updateControls();
-      showStatus(`Sending ${emoji}…`);
+      notify(`Sending ${item}…`);
       let failure;
       try {
-        failure = await onPick(emoji, emojis);
+        failure = await send(item, payload);
       } catch {
         failure = 'Couldn’t send the reaction. Try again.';
       }
@@ -358,61 +364,41 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       if (!failure) close(true);
       else {
         updateControls();
-        showStatus(failure, true);
+        notify(failure, true);
       }
     }
 
-    $('react-tab').addEventListener('click', () => setMode(false));
-    $('settings-tab').addEventListener('click', () => {
-      if (!editing) setMode(true);
-    });
-    preset.addEventListener('change', () => {
-      showStatus('');
-      void persist({ ...store.value, activeId: preset.value });
-    });
-    $('new').addEventListener('click', () => {
-      draftId = null;
-      name.value = '';
-      draft.clear();
+    mode.addEventListener('click', () => {
+      settings = !settings;
+      $('title').textContent = settings ? 'Reaction settings' : 'Emoji reactions';
+      mode.textContent = settings ? 'Back to emoji' : 'Settings';
+      $('settings').hidden = !settings;
+      $('reaction-browser').hidden = settings;
       confirmingDelete = false;
-      showStatus('');
-      renderEditor('first');
-      renderPresets();
-      name.focus();
-    });
-    name.addEventListener('input', () => {
-      confirmingDelete = false;
-      showStatus('');
+      notify();
       updateControls();
     });
-    $('clear').addEventListener('click', () => {
-      draft.clear();
-      confirmingDelete = false;
-      showStatus('');
-      renderEditor('first');
-    });
-    $('discard').addEventListener('click', () => {
-      resetDraft();
-      showStatus('');
-      renderPresets();
-    });
+    available.addEventListener('change', () => void persist({ availableId: available.value }));
+    visible.addEventListener('change', () => void persist({ visibleId: visible.value }));
+    manage.addEventListener('change', () => { selectManaged(manage.value); notify(); });
+    $('new').addEventListener('click', () => { selectManaged(null); notify(); name.focus(); });
+    name.addEventListener('input', () => { confirmingDelete = false; notify(); updateControls(); });
+    $('clear').addEventListener('click', () => { draft.clear(); confirmingDelete = false; notify(); renderDraft(); });
+    $('discard').addEventListener('click', () => { selectManaged(managedId ?? base.id); notify(); });
     $('save').addEventListener('click', () => {
-      const entry = { id: draftId ?? crypto.randomUUID(), name: name.value.trim(), emojis: [...draft] };
-      const presets = [...store.value.presets];
-      const index = presets.findIndex(({ id }) => id === entry.id);
-      if (index === -1) presets.push(entry);
-      else presets[index] = entry;
-      void persist({ activeId: entry.id, presets }, 'Preset saved.');
+      const id = managedId ?? crypto.randomUUID();
+      const list = new Map(store.value.presets.map((preset) => [preset.id, preset]));
+      list.set(id, { id, name: name.value.trim(), emojis: [...draft] });
+      void persist({ presets: [...list.values()] }, 'Preset saved.', id);
     });
-    deleteButton.addEventListener('click', () => {
+    $('delete').addEventListener('click', () => {
       if (!confirmingDelete) {
         confirmingDelete = true;
         updateControls();
-        showStatus(`Delete “${currentPreset().name}”? Click Confirm delete to proceed.`);
+        notify(`Delete “${managedPreset().name}”? Click Confirm delete to proceed.`);
         return;
       }
-      const presets = store.value.presets.filter(({ id }) => id !== currentPreset().id);
-      if (presets.length) void persist({ activeId: presets[0].id, presets }, 'Preset deleted.');
+      void persist({ presets: store.value.presets.filter(({ id }) => id !== managedId) }, 'Preset deleted.', base.id);
     });
 
     host.addEventListener('click', (event) => event.stopPropagation());
@@ -425,19 +411,24 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     });
     document.body.append(host);
     const observer = new ResizeObserver(position);
-    active = { host, anchor, observer, anchorRect: anchor.getBoundingClientRect() };
+    active = { host, anchor, observer, anchorRect: anchor.getBoundingClientRect(), cleanup() { reactions?.disconnect(); catalog?.disconnect(); } };
     anchor.setAttribute('aria-expanded', 'true');
     observer.observe(host);
     position();
-    document.addEventListener('pointerdown', onOutsidePointerDown, true);
+    panel.focus({ preventScroll: true });
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('scroll', reposition, true);
     window.addEventListener('resize', position);
     void store.ready.then(() => {
       if (active?.host !== host) return;
       state = store.value;
-      ready = true;
-      resetDraft();
-      renderPresets();
-      showStatus('');
+      reactions = emoji.mount($('reaction-browser'), { label: 'Search available emoji', onPick: pick });
+      renderReactions();
+      renderChoices();
+      renderPreview($('default-preview'), base.emojis);
+      selectManaged(base.id);
+      $('reaction-browser').hidden = false;
+      notify();
     });
   }
 
