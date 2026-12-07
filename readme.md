@@ -18,7 +18,7 @@
   <img src=".github/assets/preview.png" alt="VK Teams Custom Emoji picker preview" width="380"/>
 </p>
 
-Universal browser extension for reacting with the full Unicode emoji catalog on **any VK Teams / VK Workspace server** (cloud or self-hosted) and customizing the 6 shortcuts shown in its built-in reaction picker. Zero runtime dependencies, zero `npm install`, automatic local CLDR keyword caching, and light/black theming synced to VK Workspace.
+Universal browser extension for reacting to **messages with any Unicode emoji** in the **VK Teams / VK Workspace web client** (cloud or self-hosted servers; **web version only**). Zero runtime dependencies, zero `npm install`, automatic local CLDR keyword caching, and light/black theming synced to VK Workspace.
 
 ## Install
 
@@ -54,11 +54,11 @@ This generates ready-to-load browser folders in `dist/chromium/` and `dist/firef
 
 ## Connect your VK Teams server
 
-On first install, the **Setup** page opens automatically (also accessible anytime by clicking the extension icon in your toolbar):
+On first install (or whenever no servers are configured), the **Setup** window opens automatically and the toolbar icon displays a `!` badge until a server is connected (and a `+` badge whenever an unconnected VK Teams tab is open):
 
-1. Enter your VK Teams web URL (for example `https://webim.company.com` or `https://myteam.mail.ru`) — or click **Use current tab** in the toolbar popup while viewing VK Teams.
-2. Click **Connect** and approve access for that site only (no broad all-sites permissions).
-3. The extension activates on your server immediately and auto-detects the RAPI API endpoint and version from live traffic (custom API URL/version override is available under **Advanced**).
+1. **Instant open-tab scan:** Open tabs matching VK Teams / VK Workspace appear at the top — click **Enable** for 1-click setup, or expand **Other open tabs** for custom-branded corporate servers.
+2. **Manual URL:** Or paste any VK Teams web URL (for example `https://webim.company.com` or `https://myteam.mail.ru`) and click **Connect**.
+3. Approve access for that site only (no broad all-sites permissions). The extension activates immediately on open VK Teams tabs and auto-detects the RAPI API endpoint and version from live traffic (custom override available under **Advanced**).
 
 ## Development
 
@@ -79,9 +79,14 @@ npx web-ext run -s dist/firefox
 - **Full Unicode 18.0 catalog (3,972 emoji):** Offline-ready with bundled [Noto Color Emoji 18.0](https://github.com/googlefonts/noto-emoji/releases/tag/v2026-09-24-unicode18_0) loaded locally on first open.
 - **One-click remove:** Your currently placed reaction appears **first** in the picker highlighted with a cross (`×`) overlay — click it to remove immediately.
 - **Frequency-sorted categories & relevance search:** 21 split upper tabs ordered by workplace and Unicode usage frequency (base emoji ahead of skin-tone variants), relevance-ranked EN + RU search, and monochrome quick-filter icons inside the search bar.
-- **Visible preset (6 shortcuts):** Customize the exact **6** shortcuts shown in VK Teams' built-in reaction picker under **Settings → Presets** (built-in default: 👍 👎 ❤️ 🤬 😮 🤣).
+- **Visible preset — 6 shortcuts (Beta):** Optionally customize the 6 shortcuts attached to a message under **Settings → Presets** (built-in default: 👍 👎 ❤️ 🤬 😮 🤣).
 - **Automatic CLDR cache:** Fetches English and Russian CLDR search keywords (and future Unicode additions) from [`emojibase-data`](https://emojibase.dev/docs/datasets/) via jsDelivr (with unpkg fallback) on first load and caches locally. Manage updates under **Settings → Emoji data**.
 - **VK Workspace theme & diagnostics:** Automatically adapts to VK Teams' light or dark/black appearance, inherits the page font, shows errors inline at the top of the picker (no corner toasts), and provides a copyable **Settings → Debug log**.
+
+> [!WARNING]
+> **Visible preset (6 shortcuts) is in beta:**
+> - It only takes effect when you place the **first** reaction on a message — once any reaction has been added, VK Teams locks that message's available reaction set.
+> - Custom 6-emoji shortcuts are shown in **VK Teams native desktop and mobile apps**; the **web client** continues to display its stock built-in reaction bar.
 
 ## Layout
 

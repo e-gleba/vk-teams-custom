@@ -8,6 +8,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
   const GEAR_SVG = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';
   const BACK_SVG = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.5 4.5 7 10l5.5 5.5"/></svg>';
   const ERR_SVG = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="7.5"/><path d="M10 6.5v4.2"/><circle cx="10" cy="13.7" r=".8" fill="currentColor" stroke="none"/></svg>';
+  const WARN_SVG = '<svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9.1 3.6 2.5 15a1 1 0 0 0 .9 1.5h13.2a1 1 0 0 0 .9-1.5L10.9 3.6a1 1 0 0 0-1.8 0z"/><path d="M10 8v3.5"/><circle cx="10" cy="14" r=".75" fill="currentColor" stroke="none"/></svg>';
   const DISMISS_SVG = '<svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/></svg>';
   let active;
   let styles;
@@ -95,6 +96,8 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         --accent-soft: rgba(0, 119, 255, .12);
         --ok: #2e9d4f;
         --ok-soft: rgba(46, 157, 79, .12);
+        --warn: #b86e00;
+        --warn-soft: rgba(199, 119, 0, .12);
         --danger: #e64646;
         --danger-soft: rgba(230, 70, 70, .12);
         --shadow: 0 8px 28px rgba(0, 0, 0, .14), 0 0 0 1px rgba(0, 0, 0, .06);
@@ -137,6 +140,8 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         --accent-soft: rgba(82, 158, 244, .18);
         --ok: #4bb34b;
         --ok-soft: rgba(75, 179, 75, .18);
+        --warn: #f0a830;
+        --warn-soft: rgba(240, 168, 48, .16);
         --danger: #ff5c5c;
         --danger-soft: rgba(255, 92, 92, .16);
         --shadow: 0 12px 34px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .1);
@@ -349,6 +354,20 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         font-weight: 600;
       }
       .badge[data-ready] { background: var(--ok-soft); color: var(--ok); }
+      .badge[data-beta] { background: var(--warn-soft); color: var(--warn); }
+      .beta-note {
+        display: flex;
+        align-items: flex-start;
+        gap: 7px;
+        padding: 7px 9px;
+        border: 1px solid rgba(199, 119, 0, .26);
+        border-radius: 9px;
+        background: var(--warn-soft);
+        color: var(--warn);
+        font-size: 11.5px;
+        line-height: 1.4;
+      }
+      .beta-note svg { width: 15px; height: 15px; flex: none; margin-top: 1px; }
       .actions { display: flex; flex-wrap: wrap; gap: 6px; }
     `);
     return styles;
@@ -434,10 +453,16 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         <div id="settings" class="section" hidden>
           <section class="card" aria-label="Visible shortcuts in VK Teams">
             <div class="row">
-              <label class="field" style="flex:1">Visible preset (${NATIVE_SLOTS} shortcuts)<select id="visible"></select></label>
+              <h2>Visible preset (${NATIVE_SLOTS} shortcuts)</h2>
+              <span class="badge" data-beta>Beta</span>
             </div>
+            <select id="visible" aria-label="Visible preset"></select>
             <div id="native-preview" class="slots" aria-label="Active 6 shortcuts"></div>
-            <p class="hint">Saved for <strong id="instance-host"></strong>. Shown in VK Teams’ built-in picker on the first reaction.</p>
+            <p class="hint">Saved for <strong id="instance-host"></strong>.</p>
+            <div class="beta-note" role="note">
+              ${WARN_SVG}
+              <span>Beta: only applies on the first reaction to a message (existing reactions lock the message’s set). Shown in VK Teams apps; the web client keeps its stock picker.</span>
+            </div>
           </section>
           <section class="card" aria-labelledby="presets-title">
             <div class="row"><h2 id="presets-title">Presets</h2><button id="new" type="button">+ New</button></div>

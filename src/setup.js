@@ -1,10 +1,13 @@
-// Universal VK Teams setup & extension popup controller.
+// Universal VK Teams setup window & toolbar popup with instant open-tab detection.
 (() => {
   'use strict';
 
   const api = globalThis.browser ?? globalThis.chrome;
   const INSTANCES_KEY = 'vkTeamsInstances';
   const CACHE_KEY = 'emojiKeywordsCache';
+  const VK_TITLE_RE = /\b(?:vk\s*teams|vk\s*work\s*space|myteam)\b/i;
+  const VK_HOST_RE = /(?:^|\.)(?:webim|vkteams|vk-teams|myteam)\.|myteam\.mail\.ru/i;
+  const CHAT_HOST_RE = /(?:^|\.)(?:teams|im|chat|messenger)\./i;
   const $ = (id) => document.getElementById(id);
 
   const params = new URLSearchParams(location.search);
@@ -18,6 +21,7 @@
   $('version').textContent = `v${manifest.version}`;
 
   let currentTabOrigin = null;
+  let busy = false;
 
   function sendMessage(msg) {
     return new Promise((resolve) => {
@@ -33,27 +37,6 @@
         resolve({ ok: false, error: err?.message });
       }
     });
-  }
-
-  function showNotice(text = '', kind = '') {
-    const el = $('notice');
-    el.textContent = text;
-    el.hidden = !text;
-    if (kind) el.dataset.kind = kind;
-    else delete el.dataset.kind;
-  }
-
-  function normalizeOrigin(raw) {
-    const trimmed = raw.trim();
-    if (!trimmed || /\s/.test(trimmed)) return null;
-    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
-    try {
-      const url = new URL(withScheme);
-      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname) return null;
-      return url.origin;
-    } catch {
-      return null;
-    }
   }
 
   function queryTabs(query) {
@@ -77,19 +60,25 @@
     });
   }
 
-  async function detectCurrentTabOrigin() {
-    const fromParam = params.get('from');
-    if (fromParam) {
-      const parsed = normalizeOrigin(fromParam);
-      if (parsed) return parsed;
+  function showNotice(text = '', kind = '') {
+    const el = $('notice');
+    el.textContent = text;
+    el.hidden = !text;
+    if (kind) el.dataset.kind = kind;
+    else delete el.dataset.kind;
+  }
+
+  function normalizeOrigin(raw) {
+    const trimmed = String(raw ?? '').trim();
+    if (!trimmed || /\s/.test(trimmed)) return null;
+    const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const url = new URL(withScheme);
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname) return null;
+      return url.origin;
+    } catch {
+      return null;
     }
-    if (!isPopup) return null;
-    for (const q of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }]) {
-      const [tab] = await queryTabs(q);
-      const url = tab?.url || tab?.pendingUrl;
-      if (url) return normalizeOrigin(url);
-    }
-    return null;
   }
 
   function deriveDefaultApiOrigin(webOrigin) {
@@ -110,6 +99,14 @@
     return [...set];
   }
 
+  function scoreTab(origin, title) {
+    let host = '';
+    try { host = new URL(origin).hostname; } catch { return 0; }
+    if (VK_TITLE_RE.test(title) || VK_HOST_RE.test(host)) return 3;
+    if (CHAT_HOST_RE.test(host)) return 2;
+    return 1;
+  }
+
   async function readInstances() {
     const stored = await api.storage.local.get(INSTANCES_KEY);
     return Array.isArray(stored?.[INSTANCES_KEY]) ? stored[INSTANCES_KEY] : [];
@@ -127,8 +124,199 @@
     }
   }
 
+  // Must invoke permissions.request before any await to preserve the browser user gesture.
+  async function connectServer(origin, { apiUrl = '', apiVersion = '' } = {}) {
+    if (busy) return false;
+    busy = true;
+    $('connect').disabled = true;
+    showNotice();
+    try {
+      const granted = await api.permissions.request({ origins: originsForPermission(origin, apiUrl) });
+      if (!granted) {
+        showNotice('Permission is required to enable custom reactions on this site.', 'error');
+        return false;
+      }
+      const list = await readInstances();
+      const existing = list.find((item) => item.origin === origin);
+      const updated = {
+        origin,
+        apiUrl: apiUrl || existing?.apiUrl || '',
+        apiVersion: apiVersion || existing?.apiVersion || '',
+        detectedApiUrl: existing?.detectedApiUrl || '',
+        detectedApiVersion: existing?.detectedApiVersion || '',
+        addedAt: existing?.addedAt || Date.now(),
+      };
+      const next = [updated, ...list.filter((item) => item.origin !== origin)];
+      await writeInstances(next);
+      const sync = await sendMessage({ type: 'instances:sync', injectOpenTabs: true });
+      if (!sync?.ok) {
+        showNotice(sync?.error || 'Saved server, but script registration failed.', 'error');
+      } else {
+        showNotice(`Enabled on ${origin.replace(/^https?:\/\//, '')}. Open VK Teams and hover any message to react.`, 'ok');
+      }
+      await refreshAll();
+      return true;
+    } catch (err) {
+      showNotice(err?.message || 'Could not connect this server.', 'error');
+      return false;
+    } finally {
+      busy = false;
+      $('connect').disabled = false;
+    }
+  }
+
+  function renderCandidateRow(candidate) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    if (candidate.score >= 2 || candidate.isCurrent) row.dataset.highlight = '';
+
+    const left = document.createElement('div');
+    left.className = 'item-left';
+    if (candidate.favIconUrl && /^https?:\/\//i.test(candidate.favIconUrl)) {
+      const img = document.createElement('img');
+      img.className = 'fav';
+      img.src = candidate.favIconUrl;
+      img.alt = '';
+      img.addEventListener('error', () => img.remove());
+      left.append(img);
+    }
+
+    const info = document.createElement('div');
+    info.className = 'item-info';
+
+    const titleRow = document.createElement('div');
+    titleRow.className = 'head-row';
+    const host = document.createElement('span');
+    host.className = 'item-host';
+    host.textContent = candidate.origin.replace(/^https?:\/\//, '');
+    titleRow.append(host);
+
+    if (candidate.score >= 3) {
+      const pill = document.createElement('span');
+      pill.className = 'badge ok';
+      pill.textContent = 'VK Teams';
+      titleRow.append(pill);
+    } else if (candidate.isCurrent) {
+      const pill = document.createElement('span');
+      pill.className = 'badge accent';
+      pill.textContent = 'Current tab';
+      titleRow.append(pill);
+    } else if (candidate.score === 2) {
+      const pill = document.createElement('span');
+      pill.className = 'badge accent';
+      pill.textContent = 'Chat';
+      titleRow.append(pill);
+    }
+
+    const meta = document.createElement('span');
+    meta.className = 'item-meta';
+    meta.textContent = candidate.title || candidate.origin;
+    info.append(titleRow, meta);
+    left.append(info);
+
+    const actions = document.createElement('div');
+    actions.className = 'item-actions';
+    const enableBtn = document.createElement('button');
+    enableBtn.type = 'button';
+    enableBtn.className = candidate.score >= 2 || candidate.isCurrent ? 'primary sm' : 'sm';
+    enableBtn.textContent = 'Enable';
+    enableBtn.addEventListener('click', () => void connectServer(candidate.origin));
+    actions.append(enableBtn);
+
+    row.append(left, actions);
+    return row;
+  }
+
+  async function scanOpenTabs(connectedInstances) {
+    const connected = new Set(connectedInstances.map((i) => i.origin));
+    const fromParam = normalizeOrigin(params.get('from'));
+    let activeTab = null;
+    if (isPopup) {
+      for (const q of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }]) {
+        const [tab] = await queryTabs(q);
+        if (tab?.url || tab?.pendingUrl) {
+          activeTab = tab;
+          break;
+        }
+      }
+    }
+    currentTabOrigin = normalizeOrigin(activeTab?.url || activeTab?.pendingUrl) || fromParam;
+
+    const pill = $('active-tab-pill');
+    if (currentTabOrigin && connected.has(currentTabOrigin)) {
+      pill.hidden = false;
+      pill.textContent = `✓ Active on this tab (${currentTabOrigin.replace(/^https?:\/\//, '')})`;
+    } else {
+      pill.hidden = true;
+    }
+
+    const tabs = await queryTabs({});
+    const byOrigin = new Map();
+    if (currentTabOrigin && !connected.has(currentTabOrigin)) {
+      const title = activeTab?.title || '';
+      byOrigin.set(currentTabOrigin, {
+        origin: currentTabOrigin,
+        title,
+        favIconUrl: activeTab?.favIconUrl || '',
+        score: scoreTab(currentTabOrigin, title),
+        isCurrent: true,
+      });
+    }
+    for (const tab of tabs) {
+      const origin = normalizeOrigin(tab?.url || tab?.pendingUrl);
+      if (!origin || connected.has(origin)) continue;
+      const title = tab.title || '';
+      const score = scoreTab(origin, title);
+      const isCurrent = Boolean(currentTabOrigin && origin === currentTabOrigin);
+      const prev = byOrigin.get(origin);
+      if (!prev || score > prev.score || (isCurrent && !prev.isCurrent)) {
+        byOrigin.set(origin, {
+          origin,
+          title,
+          favIconUrl: tab.favIconUrl || prev?.favIconUrl || '',
+          score,
+          isCurrent,
+        });
+      }
+    }
+
+    const candidates = [...byOrigin.values()].sort((a, b) => (
+      b.score - a.score || Number(b.isCurrent) - Number(a.isCurrent) || a.origin.localeCompare(b.origin)
+    ));
+    const suggested = candidates.filter((c) => c.score >= 2 || c.isCurrent);
+    const others = candidates.filter((c) => !suggested.includes(c));
+
+    const card = $('detected-card');
+    card.hidden = candidates.length === 0;
+    $('detected-badge').textContent = String(suggested.length || candidates.length);
+
+    const suggestedEl = $('suggested-tabs');
+    if (suggested.length) {
+      suggestedEl.replaceChildren(...suggested.map(renderCandidateRow));
+      suggestedEl.hidden = false;
+    } else {
+      suggestedEl.replaceChildren();
+      suggestedEl.hidden = true;
+    }
+
+    const otherBox = $('other-tabs-box');
+    const otherEl = $('other-tabs');
+    if (others.length) {
+      otherBox.hidden = false;
+      otherBox.open = suggested.length === 0;
+      $('other-tabs-summary').textContent = suggested.length
+        ? `Other open tabs (${others.length})`
+        : `Open browser tabs (${others.length}) — click Enable on your VK Teams tab`;
+      otherEl.replaceChildren(...others.slice(0, 12).map(renderCandidateRow));
+    } else {
+      otherBox.hidden = true;
+      otherEl.replaceChildren();
+    }
+  }
+
   async function renderInstances() {
     const list = await readInstances();
+    $('welcome').hidden = list.length > 0;
     $('count-badge').textContent = String(list.length);
     $('empty').hidden = list.length > 0;
     const container = $('instances');
@@ -137,15 +325,15 @@
     for (const item of list) {
       const granted = await hasPermission(item.origin);
       const row = document.createElement('div');
-      row.className = 'instance';
+      row.className = 'item';
 
       const info = document.createElement('div');
-      info.className = 'instance-info';
+      info.className = 'item-info';
 
       const hostLine = document.createElement('div');
       hostLine.className = 'head-row';
       const host = document.createElement('span');
-      host.className = 'instance-host';
+      host.className = 'item-host';
       host.textContent = item.origin.replace(/^https?:\/\//, '');
       const status = document.createElement('span');
       status.className = `badge ${granted ? 'ok' : 'warn'}`;
@@ -153,7 +341,7 @@
       hostLine.append(host, status);
 
       const meta = document.createElement('span');
-      meta.className = 'instance-meta';
+      meta.className = 'item-meta';
       const apiOrigin = item.apiUrl || item.detectedApiUrl;
       const ver = item.apiVersion || item.detectedApiVersion;
       if (apiOrigin) {
@@ -165,26 +353,14 @@
       info.append(hostLine, meta);
 
       const actions = document.createElement('div');
-      actions.className = 'instance-actions';
+      actions.className = 'item-actions';
 
       if (!granted) {
         const grantBtn = document.createElement('button');
         grantBtn.type = 'button';
-        grantBtn.className = 'primary';
-        grantBtn.style.minHeight = '28px';
-        grantBtn.style.padding = '3px 9px';
-        grantBtn.style.fontSize = '12px';
+        grantBtn.className = 'primary sm';
         grantBtn.textContent = 'Grant';
-        grantBtn.addEventListener('click', async () => {
-          const ok = await api.permissions.request({ origins: originsForPermission(item.origin, item.apiUrl) }).catch(() => false);
-          if (ok) {
-            await sendMessage({ type: 'instances:sync', injectOpenTabs: true });
-            showNotice(`Access granted for ${item.origin}.`, 'ok');
-          } else {
-            showNotice('Host permission was denied.', 'error');
-          }
-          await renderInstances();
-        });
+        grantBtn.addEventListener('click', () => void connectServer(item.origin, { apiUrl: item.apiUrl, apiVersion: item.apiVersion }));
         actions.append(grantBtn);
       } else {
         const openLink = document.createElement('a');
@@ -204,15 +380,15 @@
         const next = (await readInstances()).filter((entry) => entry.origin !== item.origin);
         await writeInstances(next);
         await sendMessage({ type: 'instances:sync' });
-        showNotice(`Removed ${item.origin}.`);
-        await renderInstances();
-        await refreshCurrentTabHint();
+        showNotice(`Removed ${item.origin.replace(/^https?:\/\//, '')}.`);
+        await refreshAll();
       });
       actions.append(removeBtn);
 
       row.append(info, actions);
       container.append(row);
     }
+    return list;
   }
 
   async function renderCacheStatus() {
@@ -220,35 +396,12 @@
     const cache = stored?.[CACHE_KEY];
     $('cache-status').textContent = cache?.version
       ? `CLDR v${cache.version} · EN + RU cached`
-      : 'Built-in Unicode 18.0 catalog (keywords not synced yet)';
+      : 'Built-in Unicode 18.0 catalog (syncing keywords…)';
   }
 
-  async function refreshCurrentTabHint({ prefill = false } = {}) {
-    const btn = $('use-tab');
-    if (!currentTabOrigin) {
-      btn.hidden = true;
-      btn.removeAttribute('data-connected');
-      if (isPopup && !$('web-url').value.trim()) {
-        $('derived-hint').textContent = 'Open your VK Teams tab and click this icon to auto-fill its URL, or paste it above.';
-      }
-      return;
-    }
-    const list = await readInstances();
-    const already = list.some((item) => item.origin === currentTabOrigin);
-    btn.hidden = false;
-    if (already) {
-      btn.setAttribute('data-connected', '');
-      btn.disabled = true;
-      btn.textContent = `✓ Current tab connected: ${currentTabOrigin}`;
-    } else {
-      btn.removeAttribute('data-connected');
-      btn.disabled = false;
-      btn.textContent = `+ Use current tab: ${currentTabOrigin}`;
-      if (prefill && !$('web-url').value.trim()) {
-        $('web-url').value = currentTabOrigin;
-        updateDerivedHint();
-      }
-    }
+  async function refreshAll() {
+    const instances = await renderInstances();
+    await Promise.all([scanOpenTabs(instances), renderCacheStatus()]);
   }
 
   function updateDerivedHint() {
@@ -266,6 +419,10 @@
 
   $('web-url').addEventListener('input', updateDerivedHint);
   $('api-url').addEventListener('input', updateDerivedHint);
+  $('rescan').addEventListener('click', async () => {
+    const list = await readInstances();
+    await scanOpenTabs(list);
+  });
 
   $('open-tab').addEventListener('click', () => {
     const url = currentTabOrigin
@@ -273,13 +430,6 @@
       : api.runtime.getURL('setup.html');
     api.tabs.create({ url });
     window.close();
-  });
-
-  $('use-tab').addEventListener('click', () => {
-    if (!currentTabOrigin) return;
-    $('web-url').value = currentTabOrigin;
-    updateDerivedHint();
-    $('add-form').requestSubmit();
   });
 
   $('add-form').addEventListener('submit', async (event) => {
@@ -302,43 +452,12 @@
       return;
     }
 
-    $('connect').disabled = true;
-    try {
-      const origins = originsForPermission(origin, apiUrl);
-      const granted = await api.permissions.request({ origins });
-      if (!granted) {
-        showNotice('Permission is required to run on this VK Teams site.', 'error');
-        return;
-      }
-
-      const list = await readInstances();
-      const existing = list.find((item) => item.origin === origin);
-      const updated = {
-        origin,
-        apiUrl: apiUrl || '',
-        apiVersion: rawVer || '',
-        detectedApiUrl: existing?.detectedApiUrl || '',
-        detectedApiVersion: existing?.detectedApiVersion || '',
-        addedAt: existing?.addedAt || Date.now(),
-      };
-      const next = [updated, ...list.filter((item) => item.origin !== origin)];
-      await writeInstances(next);
-      const sync = await sendMessage({ type: 'instances:sync', injectOpenTabs: true });
-      if (!sync?.ok) {
-        showNotice(sync?.error || 'Saved server, but script registration failed.', 'error');
-      } else {
-        showNotice(`Connected ${origin}. Open or refresh VK Teams to use custom reactions.`, 'ok');
-      }
+    const ok = await connectServer(origin, { apiUrl, apiVersion: rawVer });
+    if (ok) {
       $('web-url').value = '';
       $('api-url').value = '';
       $('api-version').value = '';
       updateDerivedHint();
-      await renderInstances();
-      await refreshCurrentTabHint();
-    } catch (err) {
-      showNotice(err?.message || 'Could not connect this server.', 'error');
-    } finally {
-      $('connect').disabled = false;
     }
   });
 
@@ -361,12 +480,22 @@
 
   api.storage.onChanged.addListener((changes, area) => {
     if (area !== 'local') return;
-    if (Object.hasOwn(changes, INSTANCES_KEY)) void renderInstances();
+    if (Object.hasOwn(changes, INSTANCES_KEY)) void refreshAll();
     if (Object.hasOwn(changes, CACHE_KEY)) void renderCacheStatus();
   });
 
-  (async () => {
-    currentTabOrigin = await detectCurrentTabOrigin();
-    await Promise.all([renderInstances(), renderCacheStatus(), refreshCurrentTabHint({ prefill: true })]);
-  })();
+  let tabRefreshTimer;
+  const scheduleTabRefresh = () => {
+    clearTimeout(tabRefreshTimer);
+    tabRefreshTimer = setTimeout(async () => {
+      const list = await readInstances();
+      await scanOpenTabs(list);
+    }, 150);
+  };
+  api.tabs?.onUpdated?.addListener((_id, info) => {
+    if (info.url || info.title || info.status === 'complete') scheduleTabRefresh();
+  });
+  api.tabs?.onRemoved?.addListener(scheduleTabRefresh);
+
+  void refreshAll();
 })();

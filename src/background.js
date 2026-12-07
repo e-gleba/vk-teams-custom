@@ -34,7 +34,81 @@
   ];
 
   const stripVariation = (emoji) => emoji.replace(/\uFE0F/g, '');
+  const VK_TITLE_RE = /\b(?:vk\s*teams|vk\s*work\s*space|myteam)\b/i;
+  const VK_HOST_RE = /(?:^|\.)(?:webim|vkteams|vk-teams|myteam)\.|myteam\.mail\.ru/i;
   let inFlight = null;
+
+  function looksLikeVkTeams(url, title = '') {
+    if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+    if (VK_TITLE_RE.test(title || '')) return true;
+    try {
+      const { hostname } = new URL(url);
+      return VK_HOST_RE.test(hostname);
+    } catch {
+      return false;
+    }
+  }
+
+  async function updateActionBadges() {
+    if (!api.action?.setBadgeText) return;
+    const instances = await readInstances().catch(() => []);
+    const connected = new Set(instances.map((i) => i?.origin).filter(Boolean));
+    try {
+      // Global badge gently reminds user until at least one server is connected.
+      await api.action.setBadgeText({ text: connected.size ? '' : '!' });
+      await api.action.setBadgeBackgroundColor?.({ color: '#0077ff' });
+      await api.action.setTitle?.({
+        title: connected.size
+          ? 'VK Teams Custom Emoji'
+          : 'VK Teams Custom Emoji — Click to connect your VK Teams server',
+      });
+    } catch {
+      // ignore badge API differences
+    }
+    if (!api.tabs?.query) return;
+    try {
+      const tabs = await api.tabs.query({});
+      for (const tab of tabs) {
+        if (typeof tab.id !== 'number') continue;
+        await updateTabBadge(tab, connected);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  async function updateTabBadge(tab, connectedSet) {
+    if (!api.action?.setBadgeText || typeof tab?.id !== 'number') return;
+    let connected = connectedSet;
+    if (!connected) {
+      const instances = await readInstances().catch(() => []);
+      connected = new Set(instances.map((i) => i?.origin).filter(Boolean));
+    }
+    let origin = null;
+    try {
+      if (tab.url && /^https?:\/\//i.test(tab.url)) origin = new URL(tab.url).origin;
+    } catch {
+      origin = null;
+    }
+    const suggest = Boolean(origin && !connected.has(origin) && looksLikeVkTeams(tab.url, tab.title));
+    try {
+      if (suggest) {
+        await api.action.setBadgeText({ tabId: tab.id, text: '+' });
+        await api.action.setBadgeBackgroundColor?.({ tabId: tab.id, color: '#0077ff' });
+        await api.action.setTitle?.({ tabId: tab.id, title: 'VK Teams detected — click to enable Custom Emoji' });
+      } else {
+        await api.action.setBadgeText({ tabId: tab.id, text: connected.size ? '' : '!' });
+        await api.action.setTitle?.({
+          tabId: tab.id,
+          title: connected.size
+            ? 'VK Teams Custom Emoji'
+            : 'VK Teams Custom Emoji — Click to connect your VK Teams server',
+        });
+      }
+    } catch {
+      // tab may have closed
+    }
+  }
 
   async function appendLog(level, scope, msg) {
     try {
@@ -98,6 +172,7 @@
         // tabs.query may fail if no matching tabs are open
       }
     }
+    await updateActionBadges();
     return { ok: true, registered: grantedMatches.length };
   }
 
@@ -258,10 +333,14 @@
   api.runtime.onInstalled?.addListener(async (details) => {
     void ensureFresh();
     await syncContentScripts({ injectOpenTabs: true });
-    if (details?.reason === 'install') {
+    if (details?.reason === 'install' || details?.reason === 'update') {
       const instances = await readInstances().catch(() => []);
       if (!instances.length && api.tabs?.create) {
-        api.tabs.create({ url: api.runtime.getURL('setup.html') }).catch(() => {});
+        const setupUrl = api.runtime.getURL('setup.html');
+        const open = api.tabs?.query ? await api.tabs.query({ url: `${setupUrl}*` }).catch(() => []) : [];
+        if (!open.length) {
+          api.tabs.create({ url: setupUrl, active: true }).catch(() => {});
+        }
       }
     }
   });
@@ -269,6 +348,21 @@
   api.runtime.onStartup?.addListener(() => {
     void ensureFresh();
     void syncContentScripts();
+  });
+
+  api.tabs?.onUpdated?.addListener((_tabId, changeInfo, tab) => {
+    if (changeInfo.url || changeInfo.title || changeInfo.status === 'complete') {
+      void updateTabBadge(tab);
+    }
+  });
+
+  api.tabs?.onActivated?.addListener(async ({ tabId }) => {
+    try {
+      const tab = await api.tabs.get(tabId);
+      if (tab) await updateTabBadge(tab);
+    } catch {
+      // ignore
+    }
   });
 
   api.permissions?.onAdded?.addListener(() => {
