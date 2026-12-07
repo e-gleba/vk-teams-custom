@@ -54,9 +54,13 @@ This generates ready-to-load browser folders in `dist/chromium/` and `dist/firef
 
 ## Connect your VK Teams server
 
+<p align="center">
+  <img src=".github/assets/setup_page.png" alt="VK Teams Custom Emoji setup page" width="460"/>
+</p>
+
 On first install (or whenever no servers are configured), the **Setup** window opens automatically and the toolbar icon displays a `!` badge until a server is connected (and a `+` badge whenever an unconnected VK Teams tab is open):
 
-1. **Instant open-tab scan:** Open tabs matching VK Teams / VK Workspace appear at the top — click **Enable** for 1-click setup, or expand **Other open tabs** for custom-branded corporate servers.
+1. **Suggested VK Teams tabs:** Open tabs matching VK Teams / VK Workspace appear at the top — click **Enable** for 1-click setup, or expand **Pick from open tabs** inside **Add server** for custom-branded corporate servers.
 2. **Manual URL:** Or paste any VK Teams web URL (for example `https://webim.company.com` or `https://myteam.mail.ru`) and click **Connect**.
 3. Approve access for that site only (no broad all-sites permissions). The extension activates immediately on open VK Teams tabs and auto-detects the RAPI API endpoint and version from live traffic (custom override available under **Advanced**).
 
