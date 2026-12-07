@@ -179,7 +179,7 @@
   function renderCandidateRow(candidate) {
     const row = document.createElement('div');
     row.className = 'item';
-    if (candidate.score >= 2 || candidate.isCurrent) row.dataset.highlight = '';
+    if (candidate.score >= 2) row.dataset.highlight = '';
 
     const left = document.createElement('div');
     left.className = 'item-left';
@@ -229,7 +229,7 @@
     actions.className = 'item-actions';
     const enableBtn = document.createElement('button');
     enableBtn.type = 'button';
-    enableBtn.className = candidate.score >= 2 || candidate.isCurrent ? 'primary sm' : 'sm';
+    enableBtn.className = candidate.score >= 2 ? 'primary sm' : 'sm';
     enableBtn.textContent = 'Enable';
     enableBtn.addEventListener('click', () => void connectServer(candidate.origin));
     actions.append(enableBtn);
@@ -294,7 +294,7 @@
     const candidates = [...byOrigin.values()].sort((a, b) => (
       b.score - a.score || Number(b.isCurrent) - Number(a.isCurrent) || a.origin.localeCompare(b.origin)
     ));
-    const suggested = candidates.filter((c) => c.score >= 2 || c.isCurrent);
+    const suggested = candidates.filter((c) => c.score >= 2);
     const others = candidates.filter((c) => !suggested.includes(c));
 
     const card = $('detected-card');
