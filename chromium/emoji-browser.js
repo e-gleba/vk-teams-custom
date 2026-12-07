@@ -235,12 +235,12 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       const group = { name, entries: list.map((emoji) => byEmoji.get(emoji)).filter(Boolean) };
       const item = button(glyph, name);
       item.className = 'chip';
+      // Tapping a hint only selects or deselects its group. It never focuses the field, so the
+      // on-screen keyboard opens only when the user taps the field themselves.
       item.addEventListener('click', () => {
         filter = filter === group ? undefined : group;
         search.value = '';
         render();
-        // Keep the strip where the user swiped it instead of scrolling back to the field.
-        search.focus({ preventScroll: true });
       });
       chips.append(item);
       return [item, group];
