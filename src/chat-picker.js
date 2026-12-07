@@ -454,7 +454,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
           <section class="card" aria-label="Visible shortcuts in VK Teams">
             <div class="row">
               <h2>Visible preset (${NATIVE_SLOTS} shortcuts)</h2>
-              <span class="badge" data-beta>Beta</span>
+              <span class="badge" data-beta>β Beta</span>
             </div>
             <select id="visible" aria-label="Visible preset"></select>
             <div id="native-preview" class="slots" aria-label="Active 6 shortcuts"></div>
