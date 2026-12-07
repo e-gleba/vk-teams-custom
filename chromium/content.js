@@ -90,10 +90,11 @@
     btn.setAttribute('aria-label', btn.title);
     btn.setAttribute('aria-haspopup', 'dialog');
     btn.setAttribute('aria-expanded', 'false');
-    btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20"><path fill="currentColor" d="M10 2.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm-1.25 3.125a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0zm7.5 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0zM5.625 10a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zm8.75 0a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5zM10 13.75a1.25 1.25 0 1 1 0 2.5 1.25 1.25 0 0 1 0-2.5z"/></svg>';
-    btn.style.cssText = 'cursor:pointer;display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;background:transparent;color:#818c99;border-radius:6px';
-    btn.onmouseenter = () => (btn.style.color = '#3f8ae0');
-    btn.onmouseleave = () => (btn.style.color = '#818c99');
+    // Outline smiley, stroke = currentColor so it follows VK Teams' gray toolbar tint in light and dark themes.
+    btn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.25"/><path d="M6.75 11.75c.8 1.2 1.9 1.75 3.25 1.75s2.45-.55 3.25-1.75"/><circle cx="7.5" cy="8" r=".6" fill="currentColor"/><circle cx="12.5" cy="8" r=".6" fill="currentColor"/></svg>';
+    btn.style.cssText = 'cursor:pointer;display:flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;background:transparent;color:#818c99;border-radius:6px;transition:color .12s,background-color .12s';
+    btn.onmouseenter = () => { btn.style.color = '#2688eb'; btn.style.backgroundColor = 'rgba(129,140,153,.15)'; };
+    btn.onmouseleave = () => { btn.style.color = '#818c99'; btn.style.backgroundColor = 'transparent'; };
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
