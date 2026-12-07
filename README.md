@@ -3,6 +3,7 @@
 [![CI](https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml/badge.svg)](https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/e-gleba/vk-teams-custom)](https://github.com/e-gleba/vk-teams-custom/releases/latest)
 [![License](https://img.shields.io/github/license/e-gleba/vk-teams-custom)](LICENSE)
+[![Run release](https://img.shields.io/badge/release-run%20workflow-2ea44f?logo=github)](https://github.com/e-gleba/vk-teams-custom/actions/workflows/publish_release.yml)
 
 <p align="center">
   <img src=".github/assets/preview.png" alt="VK Teams Custom Emoji picker preview" width="380" />

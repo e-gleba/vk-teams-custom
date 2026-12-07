@@ -1,0 +1,54 @@
+name: Publish Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag, e.g. v2.11.0'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v1.2.3"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1; then
+            echo "::error::tag $TAG already exists"; exit 1
+          fi
+
+      - name: Create tag
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG"
+          git push origin "refs/tags/$TAG"
+
+      # The version is stamped into the packaged manifests only; the repo is not
+      # modified, so no write-back commit is needed.
+      - name: Build
+        run: |
+          mkdir dist
+          for d in chromium firefox; do
+            jq --arg v "${TAG#v}" '.version = $v' "$d/manifest.json" > "$d/manifest.tmp"
+            mv "$d/manifest.tmp" "$d/manifest.json"
+            (cd "$d" && zip -qr -X "../dist/vk-teams-custom-$d-$TAG.zip" .)
+          done
+
+      - name: Publish
+        run: |
+          gh release create "$TAG" dist/*.zip \
+            --verify-tag \
+            --title "$TAG" \
+            --generate-notes
