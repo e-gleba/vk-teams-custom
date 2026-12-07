@@ -11,7 +11,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   const shortcuts = { name: 'Quick reactions', icon: '◉' };
   // Category icons that differ from the group's first emoji.
   const GROUP_ICONS = { Symbols: '🔣' };
-  // Curated filter groups shown as buttons inside the search field: [icon, name, emoji].
+  // Curated hint groups shown as a scrollable row of buttons inside the search bar: [icon, name, emoji].
   // A group is a hand-picked set (marks, signs, faces), not a text search, so "Positive"
   // holds 👍 ✅ 💯 and friends rather than one emoji in several skin tones.
   // Emoji missing from the bundled catalog are skipped.
@@ -39,6 +39,42 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       '😢', '😭', '😞', '😔', '😟', '🙁', '☹️', '😥', '😰', '🥺', '🥹', '😿', '💔', '😩', '😫', '😓',
       '😖', '😣', '😪',
     ]],
+    ['😂', 'Funny', [
+      '😂', '🤣', '😹', '😆', '😜', '🤪', '😝', '🤭', '🙃', '😏', '😅', '😁',
+    ]],
+    ['😮', 'Surprised', [
+      '😮', '😲', '😯', '😳', '🤯', '😱', '😨', '🙀', '🫢', '😧', '😦',
+    ]],
+    ['🤔', 'Thinking', [
+      '🤔', '🧐', '🤨', '🫤', '😐', '😑', '😶', '🙄', '🫣', '🤫', '🧠', '💭', '❓',
+    ]],
+    ['😠', 'Angry', [
+      '😠', '😡', '🤬', '😤', '👿', '😾', '💢', '🤯', '😈',
+    ]],
+    ['😎', 'Cool', [
+      '😎', '🤠', '🥸', '🤓', '😏', '🕶️', '🔥', '💪', '🆒', '🤙', '🫡',
+    ]],
+    ['🙏', 'Thanks', [
+      '🙏', '🤝', '🫶', '🙌', '👏', '❤️', '🫡', '💐', '🌹', '🥰', '😊',
+    ]],
+    ['😴', 'Tired', [
+      '😴', '🥱', '😪', '😩', '😫', '🤤', '💤', '😮‍💨', '🫩', '😵‍💫', '😓',
+    ]],
+    ['😱', 'Scared', [
+      '😱', '😨', '😰', '😧', '🥶', '🫣', '👻', '🙀', '😬', '🫨', '😳',
+    ]],
+    ['🤒', 'Sick', [
+      '🤒', '🤕', '🤢', '🤮', '🤧', '😷', '🥵', '🥶', '🥴', '😵', '💊',
+    ]],
+    ['💼', 'Work', [
+      '💼', '📝', '📅', '📌', '💻', '📎', '📞', '📧', '⏰', '📊', '📈', '🗂️', '✏️', '🧾', '🔧',
+    ]],
+    ['🐱', 'Animals', [
+      '🐱', '🐶', '🐭', '🐹', '🦊', '🐻', '🐼', '🐨', '🦁', '🐸', '🐵', '🙈', '🦄', '🐧', '🐢',
+    ]],
+    ['🍕', 'Food', [
+      '🍕', '🍔', '🌭', '🍟', '🍣', '🍜', '🍰', '🍩', '🍪', '🍫', '☕', '🍺', '🍷', '🍎', '🍓',
+    ]],
   ];
   const SKIN_TONES = /[\u{1F3FB}-\u{1F3FF}]/gu;
   // Lowercase, drop variation selectors, fold ё into е (so "ёж" and "еж" match alike), unify separators.
@@ -64,9 +100,21 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (mountSheet) return mountSheet;
     mountSheet = new CSSStyleSheet();
     mountSheet.replaceSync(`
-      .search input { min-width: 0; }
-      .chips { display: flex; flex: none; align-items: center; gap: 1px; }
+      .search input { flex: 1 0 120px; min-width: 0; }
+      /* The hint row takes whatever width the field leaves and scrolls sideways beyond that, so the
+         last visible button is usually half cut off, which shows there is more to swipe to. */
+      .chips {
+        display: flex;
+        flex: 0 1 auto;
+        align-items: center;
+        gap: 1px;
+        min-width: 0;
+        overflow: auto hidden;
+        scrollbar-width: none;
+      }
+      .chips::-webkit-scrollbar { display: none; }
       .chip {
+        flex: none;
         width: 30px;
         height: 30px;
         min-height: 30px;
@@ -79,13 +127,13 @@ globalThis.VK_TEAMS_EMOJI = (() => {
         opacity: .7;
       }
       .chip:hover, .chip[aria-pressed="true"] { filter: none; opacity: 1; }
-      /* Collapsed (scrolled) search bar: the field shrinks away, leaving the magnifier and the hint
-         buttons spread across the bar. Height is unchanged, so the list below never jumps.
-         Focusing the bar (a click on it) expands it again. */
+      /* Collapsed (scrolled) search bar: the field is hidden and the hint row fills the bar.
+         Height is unchanged, so the list below never jumps. Focusing the bar (a click on it)
+         expands it again. */
       .search[data-collapsed] input { flex: 0 0 0; width: 0; padding: 0; opacity: 0; }
-      .search[data-collapsed] .chips { flex: 1; justify-content: space-around; }
-      .search[data-collapsed]:focus-within input { flex: 1; width: auto; padding: 4px 8px; opacity: 1; }
-      .search[data-collapsed]:focus-within .chips { flex: none; justify-content: flex-start; }
+      .search[data-collapsed] .chips { flex: 1 1 0; }
+      .search[data-collapsed]:focus-within input { flex: 1 0 120px; width: auto; padding: 4px 8px; opacity: 1; }
+      .search[data-collapsed]:focus-within .chips { flex: 0 1 auto; }
       .categories { scrollbar-width: none; }
       .categories::-webkit-scrollbar { display: none; }
       .group-title { padding-block: 6px 4px; font-weight: 600; text-align: center; }
@@ -207,12 +255,16 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       categories.append(item);
       return [category, item];
     }));
-    // Let a vertical mouse wheel scroll the (scrollbar-less) category strip sideways.
-    categories.addEventListener('wheel', (event) => {
-      if (!event.deltaY || event.deltaX) return;
-      categories.scrollLeft += event.deltaY;
-      event.preventDefault();
-    }, { passive: false });
+    // Let a vertical mouse wheel scroll a scrollbar-less strip sideways.
+    function wheelSideways(strip) {
+      strip.addEventListener('wheel', (event) => {
+        if (!event.deltaY || event.deltaX) return;
+        strip.scrollLeft += event.deltaY;
+        event.preventDefault();
+      }, { passive: false });
+    }
+    wheelSideways(categories);
+    wheelSideways(chips);
 
     function paintSelection(item) {
       if (isSelected) item.setAttribute('aria-pressed', String(isSelected(item.dataset.emoji)));
@@ -324,6 +376,16 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       bar.toggleAttribute('data-collapsed', scroll.scrollTop > COLLAPSE_AT && !search.value);
     }
 
+    // Keep the active hint button inside the visible part of the scrollable hint row.
+    function revealActiveHint() {
+      const pressed = filterButtons.find(([, group]) => group === filter)?.[0];
+      if (!pressed || chips.hidden) return;
+      const area = chips.getBoundingClientRect();
+      const rect = pressed.getBoundingClientRect();
+      if (rect.left < area.left) chips.scrollLeft += rect.left - area.left;
+      else if (rect.right > area.right) chips.scrollLeft += rect.right - area.right;
+    }
+
     function render() {
       // Filter groups need the full catalog; a limited preset has no filter buttons.
       if (!pack.full) filter = undefined;
@@ -357,7 +419,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       }
       // While searching or filtering, the category strip is hidden so results get the full height.
       categories.hidden = Boolean(query) || Boolean(filter);
-      // Filter buttons give way to the text while typing, so the input keeps the full width.
+      // Hint buttons give way to the text while typing, so the input keeps the full width.
       // They stay visible when the field is empty, including while a filter group is active.
       chips.hidden = !pack.full || Boolean(query);
       for (const [item, group] of filterButtons) item.setAttribute('aria-pressed', String(filter === group));
@@ -367,6 +429,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
       columns = 0;
       scroll.scrollTop = 0;
       syncBar();
+      revealActiveHint();
       renderViewport();
     }
 
