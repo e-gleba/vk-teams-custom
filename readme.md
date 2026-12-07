@@ -64,6 +64,14 @@ On first install (or whenever no servers are configured), the **Setup** window o
 2. **Manual URL:** Or paste any VK Teams web URL (for example `https://webim.company.com` or `https://myteam.mail.ru`) and click **Connect**.
 3. Approve access for that site only (no broad all-sites permissions). The extension activates immediately on open VK Teams tabs and auto-detects the RAPI API endpoint and version from live traffic (custom override available under **Advanced**).
 
+## Pick a reaction
+
+Once your server is connected, hover over any message in VK Teams and click the smiley button (**Browse emoji reactions**) to open the picker:
+
+<p align="center">
+  <img src=".github/assets/how_to_pick_a_reaction.png" alt="Hover a message and click Browse emoji reactions to pick any emoji" width="540"/>
+</p>
+
 ## Development
 
 ```sh
