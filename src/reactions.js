@@ -3,9 +3,12 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
   'use strict';
 
   const storage = (globalThis.browser ?? globalThis.chrome).storage;
-  const KEY = 'reactionPresets';
+  const INSTANCE = typeof location?.origin === 'string' && location.origin !== 'null' ? location.origin : 'default';
+  const GLOBAL_KEY = 'reactionPresets';
+  const GLOBAL_HISTORY_KEY = 'reactionHistory';
+  const KEY = `${GLOBAL_KEY}:${INSTANCE}`;
   const LEGACY_KEY = 'customReactions';
-  const HISTORY_KEY = 'reactionHistory';
+  const HISTORY_KEY = `${GLOBAL_HISTORY_KEY}:${INSTANCE}`;
   const LOG_KEY = 'debugLog';
   const HISTORY_LIMIT = 48;
   const LOG_LIMIT = 80;
@@ -93,10 +96,10 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
     }
   });
 
-  const ready = storage.local.get([KEY, LEGACY_KEY, HISTORY_KEY, LOG_KEY]).then(async (stored) => {
-    if (!historyChanged) history = normalizeHistory(stored[HISTORY_KEY]);
+  const ready = storage.local.get([KEY, GLOBAL_KEY, LEGACY_KEY, HISTORY_KEY, GLOBAL_HISTORY_KEY, LOG_KEY]).then(async (stored) => {
+    if (!historyChanged) history = normalizeHistory(stored[HISTORY_KEY] ?? stored[GLOBAL_HISTORY_KEY]);
     if (!logsChanged) logs = normalizeLogs(stored[LOG_KEY]);
-    const value = stored[KEY];
+    const value = stored[KEY] ?? stored[GLOBAL_KEY];
     let legacy = stored[LEGACY_KEY];
     if (value === undefined && legacy === undefined) {
       legacy = (await storage.sync.get(LEGACY_KEY).catch(() => ({})))[LEGACY_KEY];
@@ -129,7 +132,7 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
   }
 
   return {
-    NATIVE_SLOTS, base, sameList, ready,
+    NATIVE_SLOTS, INSTANCE, base, sameList, ready,
     get value() { return state; },
     get history() { return history; },
     get logs() { return logs; },

@@ -12,7 +12,7 @@
   const INSTANCES_KEY = 'vkTeamsInstances';
   const MESSAGE_SELECTOR = '.imMessage, .im-message';
   const MENU_SELECTOR = '.im-quick-menu-block';
-  const ACTIVE_REACTION_RE = /(?:^|[-_\s])(?:my|own|active|selected|checked|self|pressed)(?:$|[-_\s])/i;
+  const ACTIVE_REACTION_RE = /(?:my|mine|own|active|selected|checked|self|pressed|reacted|voted)/i;
   const RAPI_RESOURCE_RE = /^(https?:\/\/[^/]+)\/api\/v(\d+)\/rapi\//;
   const stripVariation = (text) => text.replace(/\uFE0F/g, '');
 
@@ -155,10 +155,32 @@
     return reactionElements(message).some((el) => elementHasEmoji(el, norm));
   }
 
+  function hasAccentHighlight(el) {
+    try {
+      const bg = getComputedStyle(el).backgroundColor;
+      const m = bg?.match(/rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)(?:[\s,/]+([\d.]+%?))?\s*\)/);
+      if (!m) return false;
+      const a = m[4] === undefined ? 1 : m[4].endsWith('%') ? parseFloat(m[4]) / 100 : Number(m[4]);
+      if (a <= 0.08) return false;
+      const r = Number(m[1]);
+      const g = Number(m[2]);
+      const b = Number(m[3]);
+      // VK Workspace highlights the user's own reaction pill with a blue tint.
+      return b - r >= 18 && b >= g;
+    } catch {
+      return false;
+    }
+  }
+
   function findMyActiveReaction(message) {
     for (const el of reactionElements(message)) {
       const cls = typeof el.className === 'string' ? el.className : '';
-      if (!ACTIVE_REACTION_RE.test(cls) && el.getAttribute?.('aria-pressed') !== 'true') continue;
+      const marked = ACTIVE_REACTION_RE.test(cls)
+        || el.getAttribute?.('aria-pressed') === 'true'
+        || el.getAttribute?.('data-mine') === 'true'
+        || el.getAttribute?.('data-selected') === 'true'
+        || hasAccentHighlight(el);
+      if (!marked) continue;
       const glyph = extractEmojiFromElement(el);
       if (glyph) return glyph;
     }
@@ -201,34 +223,65 @@
     });
   }
 
-  async function rapiCall(method, messageId, extraParams) {
+  function extractMyReaction(node, depth = 0) {
+    if (!node || depth > 5) return null;
+    if (Array.isArray(node)) {
+      for (const item of node) {
+        const found = extractMyReaction(item, depth + 1);
+        if (found) return found;
+      }
+      return null;
+    }
+    if (typeof node !== 'object') return null;
+    if (typeof node.myReaction === 'string' && node.myReaction.trim()) return node.myReaction.trim();
+    if (typeof node.my_reaction === 'string' && node.my_reaction.trim()) return node.my_reaction.trim();
+    if ((node.my === true || node.isMine === true || node.own === true || node.selected === true)) {
+      const glyph = node.reaction ?? node.emoji;
+      if (typeof glyph === 'string' && glyph.trim()) return glyph.trim();
+    }
+    for (const key of ['reactions', 'messages', 'items', 'list', 'data']) {
+      if (node[key]) {
+        const found = extractMyReaction(node[key], depth + 1);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  async function rapiCall(method, rawMsgField, extraParams, { signal } = {}) {
     const { url: baseUrl, version } = resolveRapi();
     const endpoint = `${baseUrl}/api/v${version}/rapi/${method}`;
-    // Keep the numeric message ID as text to avoid rounding large IDs before serialization.
+    // Keep numeric message IDs as raw JSON text to avoid rounding 64-bit IDs.
     const envelope = JSON.stringify({ reqId: crypto.randomUUID(), aimsid });
     const params = JSON.stringify(extraParams);
-    const body = `${envelope.slice(0, -1)},"params":{"msgId":${messageId},${params.slice(1)}}`;
+    const body = `${envelope.slice(0, -1)},"params":{${rawMsgField},${params.slice(1)}}`;
     const started = Date.now();
+    const reqSignal = signal && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([signal, AbortSignal.timeout(12000)])
+      : (signal ?? AbortSignal.timeout(12000));
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Accept: 'text/plain' },
-        signal: AbortSignal.timeout(12000),
+        signal: reqSignal,
         body,
       });
       const data = await res.json().catch(() => null);
       const code = data?.status?.code;
       const ok = res.ok && String(code) === '20000';
+      if (res.status === 401 || String(code) === '40100' || String(code) === '40300') aimsid = null;
       const ms = Date.now() - started;
       void store.log(ok ? 'ok' : 'err', 'rapi', `${method} -> HTTP ${res.status} code=${code ?? 'none'} (${ms}ms) [${baseUrl}]`);
-      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null };
+      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null, results: data?.results ?? null };
     } catch (directError) {
+      if (signal?.aborted || directError?.name === 'AbortError') throw directError;
       if (directError?.name === 'TimeoutError') {
         void store.log('err', 'rapi', `${method} timed out [${baseUrl}]`);
         throw directError;
       }
       // Fallback through background worker in case page CSP blocks cross-origin RAPI fetch.
       const proxied = await sendProxyMessage({ type: 'rapi:proxy', url: endpoint, body });
+      if (signal?.aborted) return { ok: false, resOk: false, httpStatus: 0, code: null, results: null };
       const ms = Date.now() - started;
       if (proxied?.timeout) {
         const err = new Error('Timeout');
@@ -237,6 +290,7 @@
         throw err;
       }
       if (proxied && (proxied.httpStatus || proxied.code !== undefined)) {
+        if (proxied.httpStatus === 401 || String(proxied.code) === '40100' || String(proxied.code) === '40300') aimsid = null;
         void store.log(proxied.ok ? 'ok' : 'err', 'rapi', `${method} (proxy) -> HTTP ${proxied.httpStatus} code=${proxied.code ?? 'none'} (${ms}ms) [${baseUrl}]`);
         return proxied;
       }
@@ -245,10 +299,31 @@
     }
   }
 
+  async function fetchMyReaction(messageId, chatId, signal) {
+    if (!aimsid) {
+      aimsid = getAimsid();
+      if (!aimsid) return { known: false, emoji: null };
+    }
+    try {
+      let res = await rapiCall('reaction/get', `"msgIds":[${messageId}]`, { chatId }, { signal });
+      if (!res.ok && String(res.code) === '40000' && !signal?.aborted) {
+        res = await rapiCall('reaction/get', `"msgId":${messageId}`, { chatId }, { signal });
+      }
+      if (signal?.aborted || !res.ok) return { known: false, emoji: null };
+      const mine = extractMyReaction(res.results);
+      const key = `${chatId}:${messageId}`;
+      if (mine) rememberReaction(key, mine);
+      else myReactions.delete(key);
+      return { known: true, emoji: mine };
+    } catch {
+      return { known: false, emoji: null };
+    }
+  }
+
   async function removeReaction(messageId, chatId, reaction) {
-    const first = await rapiCall('reaction/remove', messageId, { chatId });
+    const first = await rapiCall('reaction/remove', `"msgId":${messageId}`, { chatId });
     if (first.ok || String(first.code) !== '40000') return first;
-    return rapiCall('reaction/remove', messageId, { chatId, reaction });
+    return rapiCall('reaction/remove', `"msgId":${messageId}`, { chatId, reaction });
   }
 
   // Return an explanatory error string on failure, null when added, or { removed: true } when toggled off.
@@ -280,7 +355,7 @@
         myReactions.delete(key);
       }
 
-      const add = await rapiCall('reaction/add', messageId, { chatId, reactions, reaction });
+      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId, reactions, reaction });
       if (add.ok) {
         rememberReaction(key, reaction);
         return null;
@@ -331,26 +406,40 @@
         return;
       }
       const activeReaction = getActiveReaction(message, messageId, chatId);
-      picker.toggle(
+      const controller = new AbortController();
+      const handle = picker.toggle(
         btn,
         (emoji, preset) => setReaction(message, messageId, chatId, emoji, preset),
-        { activeReaction },
+        { activeReaction, onClose: () => controller.abort() },
       );
+      if (handle?.setActiveReaction) {
+        void fetchMyReaction(messageId, chatId, controller.signal).then(({ known, emoji }) => {
+          if (known && !controller.signal.aborted) handle.setActiveReaction(emoji);
+        });
+      }
     }, true);
     menu.appendChild(btn);
   }
 
   document.querySelectorAll(MENU_SELECTOR).forEach(addButton);
   new MutationObserver((mutations) => {
-    const menus = new Set();
+    let menus = null;
     for (const { target, addedNodes } of mutations) {
-      if (target.nodeType === Node.ELEMENT_NODE && target.matches(MENU_SELECTOR)) menus.add(target);
+      if (target.nodeType === Node.ELEMENT_NODE) {
+        if (target.classList?.contains('vk-custom-emoji-picker')) continue;
+        if (target.matches(MENU_SELECTOR)) (menus ??= new Set()).add(target);
+      }
       for (const node of addedNodes) {
         if (node.nodeType !== Node.ELEMENT_NODE || !node.isConnected) continue;
-        if (node.matches(MENU_SELECTOR)) menus.add(node);
-        for (const menu of node.querySelectorAll(MENU_SELECTOR)) menus.add(menu);
+        if (node.classList?.contains('vk-custom-emoji-picker')) continue;
+        if (node.matches(MENU_SELECTOR)) (menus ??= new Set()).add(node);
+        else if (node.firstElementChild) {
+          for (const menu of node.querySelectorAll(MENU_SELECTOR)) (menus ??= new Set()).add(menu);
+        }
       }
     }
-    for (const menu of menus) if (menu.isConnected) addButton(menu);
+    if (menus) {
+      for (const menu of menus) if (menu.isConnected) addButton(menu);
+    }
   }).observe(document.body, { childList: true, subtree: true });
 })();

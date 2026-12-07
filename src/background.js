@@ -241,6 +241,7 @@
         resOk: res.ok,
         httpStatus: res.status,
         code: code ?? null,
+        results: data?.results ?? null,
       };
     } catch (error) {
       return {
