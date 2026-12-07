@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VK Teams Custom Emoji",
-  "version": "2.9.1",
+  "version": "2.10.0",
   "description": "Custom emoji reactions for VK Teams (webim.lesta.group)",
   "permissions": ["storage"],
   "host_permissions": ["https://webim.lesta.group/*", "https://u.lesta.group/*"],

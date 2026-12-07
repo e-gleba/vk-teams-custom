@@ -92,8 +92,17 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       .search:focus-within { outline: 2px solid var(--accent); }
       .search input:focus { outline: 0; color: var(--accent); }
       .categories { display: flex; gap: 3px; overflow-x: auto; padding: 3px; scrollbar-width: thin; }
-      .categories .emoji { flex: 1 0 33px; font-size: 18px; }
-      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(38px, 100%), 1fr)); gap: 2px; }
+      .categories .emoji { flex: 0 0 33px; font-size: 18px; }
+      .categories svg { display: block; width: 22px; margin: auto; }
+      .results > section { display: flow-root; padding-block: 2px 6px; }
+      .catalog-grid { position: relative; }
+      .catalog-row {
+        position: absolute;
+        inset-inline: 0;
+        display: grid;
+        grid-template-columns: repeat(var(--emoji-columns, 1), minmax(0, 1fr));
+        gap: 2px;
+      }
       .emoji {
         height: 36px;
         overflow: hidden;
@@ -101,13 +110,20 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
         border-color: transparent;
         font: 23px/1 var(--emoji-font);
       }
-      .emoji-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; padding: 3px; }
+      .emoji-scroll {
+        position: relative;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+        overflow-anchor: none;
+        overscroll-behavior: contain;
+        scrollbar-gutter: stable;
+        padding: 3px;
+      }
       #editor-browser .emoji-scroll { height: min(170px, 28dvh); }
-      .group-title { margin: 8px 0 4px; color: var(--muted); font-size: 12px; }
-      .group-title:first-child { margin-top: 2px; }
-      .group-note { margin-bottom: 8px; }
+      .group-title { margin-bottom: 4px; color: var(--muted); font-size: 12px; }
+      .group-note { margin-bottom: 6px; }
       .empty { display: grid; place-content: center; min-height: 100%; padding: 14px 8px; text-align: center; }
-      .more { display: block; margin: 8px auto 2px; }
       .preview { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-height: 30px; }
       .preview span { padding-inline: 3px; font: 22px/1.2 var(--emoji-font); }
       .preview button { width: 36px; }
@@ -198,6 +214,12 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
               <div id="editor-browser" class="browser"></div>
             </div>
           </section>
+          <section class="card" aria-labelledby="history-title">
+            <div class="row">
+              <div><h2 id="history-title">Reaction history</h2><p class="hint">Saved only in this browser.</p></div>
+              <button id="clear-history" type="button">Clear history</button>
+            </div>
+          </section>
         </div>
       </section>`;
     const $ = (id) => root.getElementById(id);
@@ -239,6 +261,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       $('save').disabled = busy || !dirty || !name.value.trim() || !draft.size;
       $('discard').disabled = busy || !dirty;
       $('clear').disabled = busy || !draft.size;
+      $('clear-history').disabled = busy || !store.history.length;
       $('delete').hidden = managedId === null;
       $('delete').disabled = busy || dirty;
       $('delete').textContent = confirmingDelete ? 'Confirm delete' : 'Delete';
@@ -323,7 +346,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       const all = showsAll();
       const preset = nativePreset();
       reactions.setPack(all ? preset.emojis.slice(0, NATIVE_SLOTS) : preset.emojis, {
-        full: all, name: all ? 'Quick reactions' : preset.name,
+        full: all, name: all ? 'Quick reactions' : preset.name, history: store.history,
       });
     }
 
@@ -359,6 +382,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       } catch {
         failure = 'Couldn’t send the reaction. Try again.';
       }
+      if (!failure) await store.recordUsage(item).catch(() => {});
       if (active?.host !== host) return;
       busy = false;
       if (!failure) close(true);
@@ -377,6 +401,22 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       confirmingDelete = false;
       notify();
       updateControls();
+    });
+    $('clear-history').addEventListener('click', async () => {
+      busy = true;
+      updateControls();
+      try {
+        await store.clearHistory();
+        if (active?.host === host) {
+          renderReactions();
+          notify('Reaction history cleared.');
+        }
+      } catch {
+        notify('Could not clear reaction history. Try again.', true);
+      } finally {
+        busy = false;
+        updateControls();
+      }
     });
     available.addEventListener('change', () => void persist({ availableId: available.value }));
     visible.addEventListener('change', () => void persist({ visibleId: visible.value }));
@@ -422,12 +462,12 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
     void store.ready.then(() => {
       if (active?.host !== host) return;
       state = store.value;
-      reactions = emoji.mount($('reaction-browser'), { label: 'Search available emoji', onPick: pick });
+      reactions = emoji.mount($('reaction-browser'), { label: 'Search available emoji', onPick: pick, showHistory: true });
+      $('reaction-browser').hidden = false;
       renderReactions();
       renderChoices();
       renderPreview($('default-preview'), base.emojis);
       selectManaged(base.id);
-      $('reaction-browser').hidden = false;
       notify();
     });
   }

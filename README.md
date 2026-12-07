@@ -11,7 +11,9 @@ Refresh any open VK Teams tabs after installing or reloading the extension. Open
 
 ## React with any emoji
 
-Hover over a message and click **Browse emoji reactions**. Search is always at the top: type a name, paste an emoji, or enter a shortcode such as `:thumbsup:` or `:rofl:`. Use the category icons to narrow the results, or scroll to browse. The picker keeps the same size even when only a few emoji match. **Skin tones & hair** contains nine standalone Unicode modifiers; full emoji with skin-tone and hair variants are listed separately in **People & Body**.
+Hover over a message and click **Browse emoji reactions**. The picker opens on the clock at **Frequently used**. Scroll through the categories in one list, or click an icon to jump to its section. Search stays at the top and looks across all available emoji by name, pasted emoji, or shortcode such as `:thumbsup:` or `:rofl:`. The picker keeps the same size even with few or no matches.
+
+**Frequently used** ranks successful reactions by how often you’ve used them, with the latest use breaking ties. History is stored only in your browser, respects the current preset, and can be cleared in **Settings → Reaction history**. **Skin tones & hair** contains nine standalone modifiers; full emoji variants are under **People & Body**.
 
 ## Choose what’s available and what’s visible
 

@@ -5,6 +5,8 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
   const storage = (globalThis.browser ?? globalThis.chrome).storage;
   const KEY = 'reactionPresets';
   const LEGACY_KEY = 'customReactions';
+  const HISTORY_KEY = 'reactionHistory';
+  const HISTORY_LIMIT = 48;
   const ALL = 'all';
   const NATIVE_SLOTS = 6;
   const base = Object.freeze({ id: 'base', name: 'Default', emojis: Object.freeze(['👍', '👎', '❤️', '🤬', '😮', '🤣']) });
@@ -47,16 +49,35 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
     };
   }
 
+  function normalizeHistory(value) {
+    if (!Array.isArray(value)) return [];
+    const seen = new Set();
+    return value.slice(0, HISTORY_LIMIT).filter((item) => {
+      if (typeof item?.emoji !== 'string' || !item.emoji || seen.has(item.emoji) || !Number.isSafeInteger(item.count) || item.count < 1) return false;
+      seen.add(item.emoji);
+      return true;
+    });
+  }
+
   let state = normalize();
   let changed = false;
+  let history = [];
+  let historyChanged = false;
+  let historyWrite = Promise.resolve();
   storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && Object.hasOwn(changes, KEY)) {
+    if (area !== 'local') return;
+    if (Object.hasOwn(changes, KEY)) {
       changed = true;
       state = normalize(changes[KEY].newValue);
     }
+    if (Object.hasOwn(changes, HISTORY_KEY)) {
+      historyChanged = true;
+      history = normalizeHistory(changes[HISTORY_KEY].newValue);
+    }
   });
 
-  const ready = storage.local.get([KEY, LEGACY_KEY]).then(async (stored) => {
+  const ready = storage.local.get([KEY, LEGACY_KEY, HISTORY_KEY]).then(async (stored) => {
+    if (!historyChanged) history = normalizeHistory(stored[HISTORY_KEY]);
     const value = stored[KEY];
     let legacy = stored[LEGACY_KEY];
     if (value === undefined && legacy === undefined) {
@@ -65,9 +86,28 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
     if (!changed) state = normalize(value, legacy);
   }).catch(() => {});
 
+  // Serialize writes so rapid reactions and clearing history cannot overtake each other.
+  function updateHistory(update) {
+    const write = historyWrite.then(async () => {
+      const next = update(history);
+      await storage.local.set({ [HISTORY_KEY]: next });
+      history = next;
+    });
+    historyWrite = write.catch(() => {});
+    return write;
+  }
+
   return {
     ALL, NATIVE_SLOTS, base, sameList, ready,
     get value() { return state; },
+    get history() { return history; },
+    recordUsage(emoji) {
+      return updateHistory((items) => {
+        const count = items.find((item) => item.emoji === emoji)?.count ?? 0;
+        return [{ emoji, count: Math.min(count + 1, Number.MAX_SAFE_INTEGER) }, ...items.filter((item) => item.emoji !== emoji)].slice(0, HISTORY_LIMIT);
+      });
+    },
+    clearHistory() { return updateHistory(() => []); },
     async save(value) {
       const next = normalize(value);
       await storage.local.set({ [KEY]: next });
