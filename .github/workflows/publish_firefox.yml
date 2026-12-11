@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+# Publish the Firefox build to AMO (listed channel) with Mozilla's web-ext sign.
+#
+# DISABLED until a one-time manual setup is done (the job is gated on the
+# FIREFOX_PUBLISH_ENABLED repo variable, unset by default):
+#   1. The add-on is already registered on AMO (first version was submitted
+#      manually), and manifests/firefox.json already carries its gecko.id.
+#   2. Create API credentials: sign in and open
+#      https://addons.mozilla.org/en-US/developers/addon/api/key/
+#      -> "Create a new key" -> copy the API key (JWT issuer) and the API
+#      secret. The secret is shown only once - store both right away.
+#      (These are the long-lived key/secret pair, not OAuth tokens.)
+#   3. Add them as repository secrets (repo Settings -> Secrets and
+#      variables -> Actions -> Secrets): AMO_JWT_ISSUER, AMO_JWT_SECRET.
+#   4. Enable publishing: same page -> Variables tab -> add
+#      FIREFOX_PUBLISH_ENABLED with value: true
+# After that, pushing a release tag (vX.Y.Z) builds, lints, signs, and
+# submits the listed build for AMO review automatically; the signed .xpi
+# is also kept as a workflow artifact. The version must be newer than the
+# version currently listed on AMO.
+name: Publish Firefox
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Version tag to publish, e.g. v0.1.0 (defaults to the ref name)'
+        required: false
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: publish-firefox-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish-firefox:
+    if: vars.FIREFOX_PUBLISH_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+      AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+
+      - name: Validate tag and sources
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::tag must look like v1.2.3"; exit 1; }
+          node scripts/build.mjs --check --lint
+
+      - name: Build with release version
+        run: node scripts/build.mjs --tag "$TAG"
+
+      - name: Sign and publish to AMO
+        run: |
+          ADDON_ID=$(node -p "require('./dist/firefox/manifest.json').browser_specific_settings.gecko.id")
+          [[ -n "$ADDON_ID" ]] || { echo "::error::no gecko.id in dist/firefox/manifest.json"; exit 1; }
+          npx --yes web-ext sign \
+            --source-dir dist/firefox \
+            --artifacts-dir dist/amo \
+            --id "$ADDON_ID" \
+            --channel listed \
+            --api-key "$AMO_JWT_ISSUER" \
+            --api-secret "$AMO_JWT_SECRET" \
+            --timeout 600000
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firefox-signed-${{ env.TAG }}
+          path: dist/amo/*.xpi
+          retention-days: 14
