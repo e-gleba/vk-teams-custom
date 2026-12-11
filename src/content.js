@@ -503,7 +503,9 @@
       }
     }
     if (typeof reaction !== 'string' || !reaction) return 'Choose an emoji from the catalog.';
-    const preset = [...new Set(Array.isArray(reactions) ? reactions : [])].slice(0, NATIVE_SLOTS);
+    // Payload is the full catalog ordered preset-first; preset is its head.
+    const catalog = [...new Set(Array.isArray(reactions) ? reactions : [])];
+    const preset = catalog.slice(0, NATIVE_SLOTS);
     const chatCandidates = collectChatCandidates(message, chatId);
     const resolved = await resolveChat(messageId, chatId, chatCandidates);
     const effectiveChatId = resolved.chatId;
@@ -513,9 +515,11 @@
     // palette found, preset ∪ picked. If a probe below learns this chat
     // requires the exact stored palette, send that instead.
     const learnedMode = paletteModes.get(effectiveChatId);
-    const palette = learnedMode === 'exact'
-      ? [...(resolved.palette ?? preset)]
-      : [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
+    const palette = learnedMode === 'catalog' && catalog.length
+      ? catalog
+      : learnedMode === 'exact'
+        ? [...(resolved.palette ?? preset)]
+        : [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
 
     const key = `${effectiveChatId}:${messageId}`;
     const norm = stripVariation(reaction);
@@ -535,7 +539,7 @@
 
       const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: effectiveChatId, reactions: palette, reaction });
       if (add.ok) {
-        rememberPaletteMode(effectiveChatId, learnedMode === 'exact' ? 'exact' : 'superset');
+        rememberPaletteMode(effectiveChatId, learnedMode === 'catalog' && catalog.length ? 'catalog' : learnedMode === 'exact' ? 'exact' : 'superset');
         rememberReaction(key, reaction);
         return null;
       }
@@ -547,7 +551,7 @@
         const check = await fetchMyReaction(messageId, effectiveChatId);
         void store.log('info', 'rapi', `reaction/add 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
         if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
-          rememberPaletteMode(effectiveChatId, learnedMode === 'exact' ? 'exact' : 'superset');
+          rememberPaletteMode(effectiveChatId, learnedMode === 'catalog' && catalog.length ? 'catalog' : learnedMode === 'exact' ? 'exact' : 'superset');
           rememberReaction(key, reaction);
           return null;
         }
@@ -563,6 +567,10 @@
         if (resolved.palette?.length) probes.push({ label: 'stored-exact', chat: effectiveChatId, palette: resolved.palette });
         probes.push({ label: 'preset-exact', chat: effectiveChatId, palette: preset });
         if (effectiveChatId !== chatId) probes.push({ label: 'parent-superset', chat: chatId, palette: [...new Set([...(resolved.palette ?? preset), reaction, ...preset])] });
+        if (catalog.length > preset.length) {
+          probes.push({ label: 'catalog', chat: effectiveChatId, palette: catalog });
+          for (const cand of chatCandidates.slice(0, 3)) probes.push({ label: `catalog@${cand.value}`, chat: cand.value, palette: catalog });
+        }
         const seenProbes = new Set([`${effectiveChatId}:${palette.join(',')}`]);
         for (const probe of probes) {
           const probeKey = `${probe.chat}:${probe.palette.join(',')}`;
@@ -571,7 +579,8 @@
           const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: probe.chat, reactions: probe.palette, reaction });
           void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${probe.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction} chat=${probe.chat} palette=[${probe.palette.join(',')}]`);
           if (retry.ok) {
-            rememberPaletteMode(effectiveChatId, probe.label === 'parent-superset' ? 'superset' : 'exact');
+            rememberPaletteMode(effectiveChatId, probe.label.startsWith('catalog') ? 'catalog' : probe.label === 'parent-superset' ? 'superset' : 'exact');
+              if (probe.label.startsWith('catalog')) rememberPaletteMode(probe.chat, 'catalog');
             rememberReaction(key, reaction);
             return null;
           }
@@ -579,7 +588,8 @@
             const check = await fetchMyReaction(messageId, probe.chat);
             void store.log('info', 'rapi', `reaction/add probe ${probe.label} 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
             if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
-              rememberPaletteMode(effectiveChatId, probe.label === 'parent-superset' ? 'superset' : 'exact');
+              rememberPaletteMode(effectiveChatId, probe.label.startsWith('catalog') ? 'catalog' : probe.label === 'parent-superset' ? 'superset' : 'exact');
+              if (probe.label.startsWith('catalog')) rememberPaletteMode(probe.chat, 'catalog');
               rememberReaction(key, reaction);
               return null;
             }

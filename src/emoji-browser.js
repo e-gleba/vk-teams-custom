@@ -181,6 +181,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
   let groups;
   let byEmoji;
   let allEntries = [];
+  let allKeys = [];
   let cachedKeywords = {};
   let cachedExtras = [];
   let cacheMeta = null;
@@ -511,6 +512,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     built.sort((a, b) => (CATEGORY_RANK.get(a.name) ?? 999) - (CATEGORY_RANK.get(b.name) ?? 999));
     groups = built;
     allEntries = [...byEmoji.values()];
+    allKeys = [...byEmoji.keys()];
   }
 
   function index() {
@@ -529,6 +531,16 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     if (historyCount > 0) score += 450 + Math.min(350, historyCount * 35);
     if (item.isSkin) score -= 300;
     return score;
+  }
+
+  function withCatalog(prefix) {
+    index();
+    const head = new Set(prefix);
+    const list = [...head];
+    for (const glyph of allKeys) {
+      if (!head.has(glyph)) list.push(glyph);
+    }
+    return list;
   }
 
   function button(emoji, label) {
@@ -929,6 +941,7 @@ globalThis.VK_TEAMS_EMOJI = (() => {
     button,
     loadFont,
     mount,
+    withCatalog,
     ready,
     getCacheMeta() {
       index();
