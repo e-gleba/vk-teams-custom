@@ -594,7 +594,7 @@
       // Probes on 40000/50000, deduped by chat+palette: exact palettes on
       // the resolved chat; catalog palettes only when no stored palette
       // record exists (with a record, catalog answered 50000/unapplied on
-      // u.example.com v139; without one, catalog in the thread chat applied).
+      // a self-hosted v139 server; without one, catalog in the thread chat applied).
       if (String(add.code) === '40000' || String(add.code) === '50000') {
         const probes = [];
         if (resolved.palette?.length) probes.push({ label: 'stored-exact', chat: effectiveChatId, palette: resolved.palette, mode: 'exact' });
