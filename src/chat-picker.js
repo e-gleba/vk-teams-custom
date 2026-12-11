@@ -537,14 +537,14 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
           <section class="card" aria-labelledby="debug-title">
             <div class="row">
               <h2 id="debug-title">Debug log</h2>
-              <div class="actions">
+              <div class="actions" id="debug-actions" hidden>
                 <button id="test-error" type="button">Test error</button>
                 <button id="copy-logs" type="button">Copy</button>
                 <button id="clear-logs" type="button">Clear</button>
               </div>
             </div>
             <label class="hint"><input id="debug-toggle" type="checkbox"/> Enable debug logging (RAPI requests and picker context; off by default)</label>
-            <div id="debug-log" class="log-box" role="log" aria-live="off">No log entries yet.</div>
+            <div id="debug-log" class="log-box" role="log" aria-live="off" hidden>No log entries yet.</div>
           </section>
         </div>
       </section>`;
@@ -585,6 +585,13 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       const d = new Date(entry.ts || Date.now());
       const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
       return `${t} [${entry.scope || 'app'}] ${entry.msg}`;
+    }
+
+    function syncDebugVisibility() {
+      const enabled = store.debugLogging;
+      $('debug-toggle').checked = enabled;
+      $('debug-actions').hidden = !enabled;
+      $('debug-log').hidden = !enabled;
     }
 
     function renderLogs() {
@@ -821,10 +828,11 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
 
     mode.addEventListener('click', () => setSettingsView(!settings));
     $('status-close').addEventListener('click', () => notify());
-    $('debug-toggle').checked = store.debugLogging;
+    syncDebugVisibility();
     $('debug-toggle').addEventListener('change', async () => {
       const enabled = await store.setDebugLogging($('debug-toggle').checked);
       if (enabled) void store.log('info', 'debug', 'Debug logging enabled');
+      syncDebugVisibility();
       renderLogs();
     });
     $('test-error').addEventListener('click', () => {
@@ -952,7 +960,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       renderReactions();
       renderChoices();
       renderEmojiData();
-      $('debug-toggle').checked = store.debugLogging;
+      syncDebugVisibility();
       renderLogs();
       renderSlots($('default-preview'), base.emojis);
       selectManaged(base.id);

@@ -574,11 +574,14 @@
           applied = !check.known || (check.emoji && stripVariation(check.emoji) === norm);
         }
         if (!applied) return false;
-        rememberPaletteMode(effectiveChatId, modeOnSuccess);
         if (modeOnSuccess === 'catalog') {
+          // Catalog acceptance is per containing chat - never generalize it
+          // to the parent chat it was probed from.
           rememberPaletteMode(addChat, 'catalog');
           const winCand = chatCandidates.find((c) => c.value === addChat);
           if (winCand?.el && typeof winCand.el === 'object') chatRoutes.set(winCand.el, addChat);
+        } else {
+          rememberPaletteMode(effectiveChatId, modeOnSuccess);
         }
         rememberReaction(key, reaction);
         return true;
