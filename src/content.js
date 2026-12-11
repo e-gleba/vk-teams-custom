@@ -421,6 +421,61 @@
     }
   }
 
+  function extractPalette(results) {
+    const list = results?.reactions;
+    if (!Array.isArray(list) || !list.length) return null;
+    const emojis = (list[0]?.reactions ?? []).map((item) => item?.reaction).filter((s) => typeof s === 'string' && s.trim());
+    return emojis.length ? emojis : null;
+  }
+
+  async function fetchReactionState(messageId, chatId, signal) {
+    if (!aimsid) {
+      aimsid = getAimsid();
+      if (!aimsid) return { known: false, emoji: null, palette: null };
+    }
+    try {
+      let res = await rapiCall('reaction/get', `"msgIds":[${messageId}]`, { chatId }, { signal });
+      if (!res.ok && String(res.code) === '40000' && !signal?.aborted) {
+        res = await rapiCall('reaction/get', `"msgId":${messageId}`, { chatId }, { signal });
+      }
+      if (signal?.aborted || !res.ok) return { known: false, emoji: null, palette: null };
+      return { known: true, emoji: extractMyReaction(res.results), palette: extractPalette(res.results) };
+    } catch {
+      return { known: false, emoji: null, palette: null };
+    }
+  }
+
+  // reaction/get returns the message's stored palette (reactions with
+  // counters, zeroes included) only for the chat that really contains the
+  // message. Thread messages report the parent chat in data-parent-chat-sn,
+  // so validate candidates by that palette record and cache the winner.
+  const resolvedChats = new Map();
+  function resolveChat(messageId, chatId, candidates, signal) {
+    const cacheKey = `${chatId}:${messageId}`;
+    const cached = resolvedChats.get(cacheKey);
+    if (cached) return cached;
+    const work = (async () => {
+      const first = await fetchReactionState(messageId, chatId, signal);
+      if (!signal?.aborted && first.palette?.length) return { chatId, palette: first.palette, mine: first.emoji };
+      for (const cand of (candidates ?? []).slice(0, 3)) {
+        if (signal?.aborted) break;
+        const state = await fetchReactionState(messageId, cand.value, signal);
+        if (state.palette?.length) return { chatId: cand.value, palette: state.palette, mine: state.emoji };
+      }
+      return { chatId, palette: null, mine: first.emoji };
+    })();
+    const tracked = work.then((resolved) => {
+      if (signal?.aborted) resolvedChats.delete(cacheKey);
+      else {
+        resolvedChats.set(cacheKey, resolved);
+        while (resolvedChats.size > 100) resolvedChats.delete(resolvedChats.keys().next().value);
+      }
+      return resolved;
+    });
+    resolvedChats.set(cacheKey, tracked);
+    return tracked;
+  }
+
   async function removeReaction(messageId, chatId, reaction) {
     const first = await rapiCall('reaction/remove', `"msgId":${messageId}`, { chatId });
     if (first.ok || String(first.code) !== '40000') return first;
@@ -441,22 +496,24 @@
       }
     }
     if (typeof reaction !== 'string' || !reaction) return 'Choose an emoji from the catalog.';
-    // `reactions` is the 6-emoji visible preset, not the full catalog: VK Teams
-    // stores it as the message's reaction palette on the first reaction, and
-    // rejects/internal-errors (40000/50000) a catalog-sized palette there.
-    // Keep the picked emoji first in the sent palette: the server checks the
-    // reaction against the submitted palette even when the stored one is locked.
     const preset = [...new Set(Array.isArray(reactions) ? reactions : [])].slice(0, NATIVE_SLOTS);
-    const palette = preset.includes(reaction) ? preset : [reaction, ...preset].slice(0, NATIVE_SLOTS);
-
-    const key = `${chatId}:${messageId}`;
-    const norm = stripVariation(reaction);
-    const activeEmoji = getActiveReaction(message, messageId, chatId);
     const chatCandidates = collectChatCandidates(message, chatId);
-    void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} emoji=${reaction} palette=[${palette.join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] chatCandidates=[${chatCandidates.map((c) => `${c.value}(${c.source})`).join(',')}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
+    const resolved = await resolveChat(messageId, chatId, chatCandidates);
+    const effectiveChatId = resolved.chatId;
+    // The server validates the submitted palette against the stored one
+    // (reaction/get returns it, zero counters included): the submitted
+    // palette must be a superset of the stored palette and contain the
+    // reaction. Send stored ∪ picked ∪ preset (no truncation); with no
+    // stored palette found, preset ∪ picked.
+    const palette = [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
+
+    const key = `${effectiveChatId}:${messageId}`;
+    const norm = stripVariation(reaction);
+    const activeEmoji = getActiveReaction(message, messageId, effectiveChatId) ?? resolved.mine;
+    void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] chatCandidates=[${chatCandidates.map((c) => `${c.value}(${c.source})`).join(',')}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
     try {
       if (activeEmoji && stripVariation(activeEmoji) === norm) {
-        const rem = await removeReaction(messageId, chatId, reaction);
+        const rem = await removeReaction(messageId, effectiveChatId, reaction);
         void store.log(rem.ok ? 'ok' : 'err', 'rapi', `reaction/remove (toggle) -> code=${rem.code ?? 'none'} msg="${rem.message ?? ''}"`);
         if (rem.ok) {
           myReactions.delete(key);
@@ -466,7 +523,7 @@
         myReactions.delete(key);
       }
 
-      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId, reactions: palette, reaction });
+      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: effectiveChatId, reactions: palette, reaction });
       if (add.ok) {
         rememberReaction(key, reaction);
         return null;
@@ -476,7 +533,7 @@
       // (internal/timeout) instead of 20000; nordby's extension treats 50000
       // as success. Confirm via reaction/get when it can answer.
       if (String(add.code) === '50000') {
-        const check = await fetchMyReaction(messageId, chatId);
+        const check = await fetchMyReaction(messageId, effectiveChatId);
         void store.log('info', 'rapi', `reaction/add 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
         if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
           rememberReaction(key, reaction);
@@ -484,33 +541,8 @@
         }
       }
 
-      // 40000 fallbacks, each logged: exact default palette first (server may
-      // store/validate that as the visible set), then alternative chat ids
-      // found above the message (thread chats may differ from the parent chat).
-      if (String(add.code) === '40000') {
-        const attempts = [{ label: 'default-palette', chat: chatId, palette: preset }];
-        for (const cand of chatCandidates.slice(0, 2)) attempts.push({ label: `alt-chat ${cand.value} (${cand.source})`, chat: cand.value, palette: preset });
-        if (chatCandidates.length) attempts.push({ label: `alt-chat-picked ${chatCandidates[0].value}`, chat: chatCandidates[0].value, palette });
-        for (const attempt of attempts) {
-          if (!attempt.palette.length || (attempt.chat === chatId && attempt.palette.join(',') === palette.join(','))) continue;
-          const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: attempt.chat, reactions: attempt.palette, reaction });
-          void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add retry ${attempt.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction}`);
-          if (retry.ok) {
-            rememberReaction(key, reaction);
-            return null;
-          }
-          if (String(retry.code) === '50000') {
-            const check = await fetchMyReaction(messageId, attempt.chat);
-            if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
-              rememberReaction(key, reaction);
-              return null;
-            }
-          }
-        }
-      }
-
       if (String(add.code) === '40000' && hasReactionOnMessage(message, reaction)) {
-        const rem = await removeReaction(messageId, chatId, reaction);
+        const rem = await removeReaction(messageId, effectiveChatId, reaction);
         void store.log(rem.ok ? 'ok' : 'err', 'rapi', `reaction/remove (40000 fallback) -> code=${rem.code ?? 'none'} msg="${rem.message ?? ''}" emoji=${reaction}`);
         if (rem.ok) {
           myReactions.delete(key);
@@ -518,7 +550,7 @@
         }
       }
 
-      void store.log('err', 'rapi', `reaction/add failed msg=${messageId} chat=${chatId} emoji=${reaction} palette=[${palette.join(',')}] code=${add.code ?? 'none'} msg="${add.message ?? ''}"`);
+      void store.log('err', 'rapi', `reaction/add failed msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] code=${add.code ?? 'none'} msg="${add.message ?? ''}"`);
       const detail = !add.resOk ? `HTTP ${add.httpStatus}` : add.code ?? 'unexpected response';
       return `VK Teams didn’t confirm ${reaction} (${detail}). If this message already has reactions, try its built-in reaction picker.`;
     } catch (error) {
@@ -564,8 +596,8 @@
         { activeReaction, onClose: () => controller.abort() },
       );
       if (handle?.setActiveReaction) {
-        void fetchMyReaction(messageId, chatId, controller.signal).then(({ known, emoji }) => {
-          if (known && !controller.signal.aborted) handle.setActiveReaction(emoji);
+        void resolveChat(messageId, chatId, collectChatCandidates(message, chatId), controller.signal).then((resolved) => {
+          if (!controller.signal.aborted && (resolved.mine || resolved.palette)) handle.setActiveReaction(resolved.mine);
         });
       }
     }, true);
