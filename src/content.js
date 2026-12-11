@@ -450,6 +450,13 @@
   // message. Thread messages report the parent chat in data-parent-chat-sn,
   // so validate candidates by that palette record and cache the winner.
   const resolvedChats = new Map();
+  // Per resolved chat: which submitted-palette form the server accepted
+  // ('superset' | 'exact'), learned from reaction/add outcomes.
+  const paletteModes = new Map();
+  function rememberPaletteMode(chatId, mode) {
+    paletteModes.set(chatId, mode);
+    while (paletteModes.size > 100) paletteModes.delete(paletteModes.keys().next().value);
+  }
   function resolveChat(messageId, chatId, candidates, signal) {
     const cacheKey = `${chatId}:${messageId}`;
     const cached = resolvedChats.get(cacheKey);
@@ -501,11 +508,14 @@
     const resolved = await resolveChat(messageId, chatId, chatCandidates);
     const effectiveChatId = resolved.chatId;
     // The server validates the submitted palette against the stored one
-    // (reaction/get returns it, zero counters included): the submitted
-    // palette must be a superset of the stored palette and contain the
-    // reaction. Send stored ∪ picked ∪ preset (no truncation); with no
-    // stored palette found, preset ∪ picked.
-    const palette = [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
+    // (reaction/get returns it, zero counters included). Default: send a
+    // superset - stored ∪ picked ∪ preset (no truncation); with no stored
+    // palette found, preset ∪ picked. If a probe below learns this chat
+    // requires the exact stored palette, send that instead.
+    const learnedMode = paletteModes.get(effectiveChatId);
+    const palette = learnedMode === 'exact'
+      ? [...(resolved.palette ?? preset)]
+      : [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
 
     const key = `${effectiveChatId}:${messageId}`;
     const norm = stripVariation(reaction);
@@ -525,6 +535,7 @@
 
       const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: effectiveChatId, reactions: palette, reaction });
       if (add.ok) {
+        rememberPaletteMode(effectiveChatId, learnedMode === 'exact' ? 'exact' : 'superset');
         rememberReaction(key, reaction);
         return null;
       }
@@ -536,8 +547,38 @@
         const check = await fetchMyReaction(messageId, effectiveChatId);
         void store.log('info', 'rapi', `reaction/add 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
         if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
+          rememberPaletteMode(effectiveChatId, learnedMode === 'exact' ? 'exact' : 'superset');
           rememberReaction(key, reaction);
           return null;
+        }
+      }
+
+      // Probes on 40000/50000: some servers require the submitted palette to
+      // equal the stored one exactly (a superset answered 50000/unapplied
+      // for a beetle pick on u.example.com v139). Try stored-exact, then
+      // preset-exact; remember which form worked for this resolved chat.
+      if (String(add.code) === '40000' || String(add.code) === '50000') {
+        const probes = [];
+        if (resolved.palette?.length) probes.push({ label: 'stored-exact', palette: resolved.palette });
+        probes.push({ label: 'preset-exact', palette: preset });
+        for (const probe of probes) {
+          if (!probe.palette.length || probe.palette.join(',') === palette.join(',')) continue;
+          const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: effectiveChatId, reactions: probe.palette, reaction });
+          void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${probe.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction} palette=[${probe.palette.join(',')}]`);
+          if (retry.ok) {
+            rememberPaletteMode(effectiveChatId, 'exact');
+            rememberReaction(key, reaction);
+            return null;
+          }
+          if (String(retry.code) === '50000') {
+            const check = await fetchMyReaction(messageId, effectiveChatId);
+            void store.log('info', 'rapi', `reaction/add probe ${probe.label} 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
+            if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
+              rememberPaletteMode(effectiveChatId, 'exact');
+              rememberReaction(key, reaction);
+              return null;
+            }
+          }
         }
       }
 
