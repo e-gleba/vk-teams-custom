@@ -8,6 +8,7 @@
   const api = globalThis.browser ?? globalThis.chrome;
   const store = globalThis.VK_TEAMS_REACTIONS;
   const picker = globalThis.VK_TEAMS_CHAT_PICKER;
+  const NATIVE_SLOTS = store?.NATIVE_SLOTS ?? 6;
 
   const INSTANCES_KEY = 'vkTeamsInstances';
   const MESSAGE_SELECTOR = '.imMessage, .im-message';
@@ -155,6 +156,107 @@
     return reactionElements(message).some((el) => elementHasEmoji(el, norm));
   }
 
+  // Debug helpers for the picker log: where the message lives (thread panel
+  // vs main chat matters for reaction/add 40000s), its data-* attrs, its pills.
+  function messageDataAttrs(message) {
+    try {
+      const names = message?.getAttributeNames?.() ?? [];
+      return Object.fromEntries(names.filter((name) => name.startsWith('data-')).map((name) => [name, message.getAttribute(name)]));
+    } catch {
+      return {};
+    }
+  }
+
+  function messageContext(message) {
+    const chain = [];
+    let node = message;
+    for (let i = 0; node && i < 8; i++) {
+      const cls = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+      chain.push(cls || String(node.tagName ?? '?'));
+      node = node.parentElement ?? null;
+    }
+    let thread = '';
+    try {
+      const el = message?.closest?.('[class*="thread" i]');
+      if (el) thread = typeof el.className === 'string' ? el.className.trim().slice(0, 100) : String(el.tagName ?? '');
+    } catch {
+      // ignore - logging only
+    }
+    return `thread=${thread ? `"${thread}"` : 'no'} chain=${chain.join(' < ')}`;
+  }
+
+  function existingPillEmojis(message) {
+    try {
+      return reactionElements(message).map((el) => extractEmojiFromElement(el)).filter(Boolean).join(',');
+    } catch {
+      return '';
+    }
+  }
+
+  // Chat/thread ids are not always on the message itself (thread panel may
+  // carry them on ancestors or in the URL) - collect every "@"-shaped
+  // candidate above the message so a 40000 can be retried with the right chat.
+  function collectChatCandidates(message, currentChatId) {
+    const found = [];
+    const seen = new Set([currentChatId]);
+    const consider = (value, source, el) => {
+      if (typeof value !== 'string' || seen.has(value) || !/^[^\s@]+@[^\s@]+$/.test(value)) return;
+      seen.add(value);
+      found.push({ value, source, el });
+    };
+    let node = message;
+    for (let depth = 0; node && depth < 10; depth++) {
+      try {
+        for (const name of node.getAttributeNames?.() ?? []) {
+          if (name === 'data-from') continue;
+          consider(node.getAttribute(name), `${name}@${depth}`, node);
+        }
+      } catch {
+        // ignore - logging/retry only
+      }
+      node = node.parentElement ?? null;
+    }
+    try {
+      const fromUrl = decodeURIComponent(location.href ?? '').match(/[\w.+-]+@[\w.-]+/)?.[0];
+      if (fromUrl) consider(fromUrl, 'url');
+    } catch {
+      // ignore
+    }
+    return found;
+  }
+
+  function ancestorChatAttrs(message) {
+    const parts = [];
+    let node = message;
+    for (let depth = 0; node && depth < 6; depth++) {
+      const attrs = {};
+      try {
+        for (const name of node.getAttributeNames?.() ?? []) {
+          if (!/chat|thread/i.test(name)) continue;
+          const value = node.getAttribute(name);
+          if (value) attrs[name] = value.slice(0, 80);
+        }
+      } catch {
+        // ignore - logging only
+      }
+      const cls = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
+      parts.push(`${cls || String(node.tagName ?? '?')}${Object.keys(attrs).length ? `{${JSON.stringify(attrs)}}` : ''}`);
+      node = node.parentElement ?? null;
+    }
+    return parts.join(' < ');
+  }
+
+  function summarizeResults(results) {
+    try {
+      const mine = extractMyReaction(results);
+      if (mine) return `mine=${mine}`;
+      const text = JSON.stringify(results ?? null);
+      return text ? text.slice(0, 240) : 'empty';
+    } catch {
+      return 'unserializable';
+    }
+  }
+
   function hasAccentHighlight(el) {
     try {
       const bg = getComputedStyle(el).backgroundColor;
@@ -255,6 +357,7 @@
     const envelope = JSON.stringify({ reqId: crypto.randomUUID(), aimsid });
     const params = JSON.stringify(extraParams);
     const body = `${envelope.slice(0, -1)},"params":{${rawMsgField},${params.slice(1)}}`;
+    void store.log('info', 'rapi', `${method} req ${rawMsgField} ${params.slice(0, 300)}`);
     const started = Date.now();
     const reqSignal = signal && typeof AbortSignal.any === 'function'
       ? AbortSignal.any([signal, AbortSignal.timeout(12000)])
@@ -268,11 +371,12 @@
       });
       const data = await res.json().catch(() => null);
       const code = data?.status?.code;
+      const statusMessage = typeof data?.status?.message === 'string' ? data.status.message : '';
       const ok = res.ok && String(code) === '20000';
       if (res.status === 401 || String(code) === '40100' || String(code) === '40300') aimsid = null;
       const ms = Date.now() - started;
-      void store.log(ok ? 'ok' : 'err', 'rapi', `${method} -> HTTP ${res.status} code=${code ?? 'none'} (${ms}ms) [${baseUrl}]`);
-      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null, results: data?.results ?? null };
+      void store.log(ok ? 'ok' : 'err', 'rapi', `${method} -> HTTP ${res.status} code=${code ?? 'none'}${statusMessage ? ` msg="${statusMessage.slice(0, 120)}"` : ''} results=${summarizeResults(data?.results)} (${ms}ms) [${baseUrl}]`);
+      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null, message: statusMessage || null, results: data?.results ?? null };
     } catch (directError) {
       if (signal?.aborted || directError?.name === 'AbortError') throw directError;
       if (directError?.name === 'TimeoutError') {
@@ -281,7 +385,7 @@
       }
       // Fallback through background worker in case page CSP blocks cross-origin RAPI fetch.
       const proxied = await sendProxyMessage({ type: 'rapi:proxy', url: endpoint, body });
-      if (signal?.aborted) return { ok: false, resOk: false, httpStatus: 0, code: null, results: null };
+      if (signal?.aborted) return { ok: false, resOk: false, httpStatus: 0, code: null, message: null, results: null };
       const ms = Date.now() - started;
       if (proxied?.timeout) {
         const err = new Error('Timeout');
@@ -291,7 +395,7 @@
       }
       if (proxied && (proxied.httpStatus || proxied.code !== undefined)) {
         if (proxied.httpStatus === 401 || String(proxied.code) === '40100' || String(proxied.code) === '40300') aimsid = null;
-        void store.log(proxied.ok ? 'ok' : 'err', 'rapi', `${method} (proxy) -> HTTP ${proxied.httpStatus} code=${proxied.code ?? 'none'} (${ms}ms) [${baseUrl}]`);
+        void store.log(proxied.ok ? 'ok' : 'err', 'rapi', `${method} (proxy) -> HTTP ${proxied.httpStatus} code=${proxied.code ?? 'none'}${proxied.message ? ` msg="${String(proxied.message).slice(0, 120)}"` : ''} results=${summarizeResults(proxied.results)} (${ms}ms) [${baseUrl}]`);
         return proxied;
       }
       void store.log('err', 'rapi', `${method} failed: ${directError?.message || proxied?.error || 'network error'} [${baseUrl}]`);
@@ -320,6 +424,85 @@
     }
   }
 
+  function extractPalette(results) {
+    const list = results?.reactions;
+    if (!Array.isArray(list) || !list.length) return null;
+    const emojis = (list[0]?.reactions ?? []).map((item) => item?.reaction).filter((s) => typeof s === 'string' && s.trim());
+    return emojis.length ? emojis : null;
+  }
+
+  async function fetchReactionState(messageId, chatId, signal) {
+    if (!aimsid) {
+      aimsid = getAimsid();
+      if (!aimsid) return { known: false, emoji: null, palette: null };
+    }
+    try {
+      let res = await rapiCall('reaction/get', `"msgIds":[${messageId}]`, { chatId }, { signal });
+      if (!res.ok && String(res.code) === '40000' && !signal?.aborted) {
+        res = await rapiCall('reaction/get', `"msgId":${messageId}`, { chatId }, { signal });
+      }
+      if (signal?.aborted || !res.ok) return { known: false, emoji: null, palette: null };
+      return { known: true, emoji: extractMyReaction(res.results), palette: extractPalette(res.results) };
+    } catch {
+      return { known: false, emoji: null, palette: null };
+    }
+  }
+
+  // reaction/get returns the message's stored palette (reactions with
+  // counters, zeroes included) only for the chat that really contains the
+  // message. Thread messages report the parent chat in data-parent-chat-sn,
+  // so validate candidates by that palette record and cache the winner.
+  const resolvedChats = new Map();
+  // Thread dialog element -> chat that really contains its messages,
+  // learned from palette records / successful catalog adds. Keyed by the
+  // dialog element (not the parent chat SN): one parent chat has many
+  // threads, each with its own chat. WeakMap so closed dialogs drop out.
+  const chatRoutes = new WeakMap();
+  // Per resolved chat: which submitted-palette form the server accepted
+  // ('superset' | 'exact'), learned from reaction/add outcomes.
+  const paletteModes = new Map();
+  function rememberPaletteMode(chatId, mode) {
+    paletteModes.set(chatId, mode);
+    while (paletteModes.size > 100) paletteModes.delete(paletteModes.keys().next().value);
+  }
+  function resolveChat(messageId, chatId, candidates, signal) {
+    const cacheKey = `${chatId}:${messageId}`;
+    const cached = resolvedChats.get(cacheKey);
+    if (cached) return cached;
+    const work = (async () => {
+      const first = await fetchReactionState(messageId, chatId, signal);
+      if (!signal?.aborted && first.palette?.length) return { chatId, palette: first.palette, mine: first.emoji };
+      const routedCand = (candidates ?? []).find((c) => c.el && chatRoutes.has(c.el));
+      const ordered = [];
+      if (routedCand) ordered.push(routedCand);
+      for (const cand of (candidates ?? []).slice(0, 3)) {
+        if (cand.value !== chatId && !ordered.some((c) => c.value === cand.value)) ordered.push(cand);
+      }
+      for (const cand of ordered) {
+        if (signal?.aborted) break;
+        const state = await fetchReactionState(messageId, cand.value, signal);
+        if (state.palette?.length) {
+          if (cand.el && typeof cand.el === 'object') chatRoutes.set(cand.el, cand.value);
+          return { chatId: cand.value, palette: state.palette, mine: state.emoji };
+        }
+        // Known route for this dialog with no palette record yet (fresh
+        // thread message): trust the route over the parent chat.
+        if (cand === routedCand) return { chatId: cand.value, palette: null, mine: state.emoji };
+      }
+      return { chatId, palette: null, mine: first.emoji };
+    })();
+    const tracked = work.then((resolved) => {
+      if (signal?.aborted) resolvedChats.delete(cacheKey);
+      else {
+        resolvedChats.set(cacheKey, resolved);
+        while (resolvedChats.size > 100) resolvedChats.delete(resolvedChats.keys().next().value);
+      }
+      return resolved;
+    });
+    resolvedChats.set(cacheKey, tracked);
+    return tracked;
+  }
+
   async function removeReaction(messageId, chatId, reaction) {
     const first = await rapiCall('reaction/remove', `"msgId":${messageId}`, { chatId });
     if (first.ok || String(first.code) !== '40000') return first;
@@ -339,14 +522,33 @@
         return 'Your VK Teams session could not be found. Sign in again and retry.';
       }
     }
-    if (!reactions.includes(reaction)) return 'Choose an emoji from the catalog.';
+    if (typeof reaction !== 'string' || !reaction) return 'Choose an emoji from the catalog.';
+    // Payload is the full catalog ordered preset-first; preset is its head.
+    const catalog = [...new Set(Array.isArray(reactions) ? reactions : [])];
+    const preset = catalog.slice(0, NATIVE_SLOTS);
+    const chatCandidates = collectChatCandidates(message, chatId);
+    const resolved = await resolveChat(messageId, chatId, chatCandidates);
+    const effectiveChatId = resolved.chatId;
+    // The server validates the submitted palette against the stored one
+    // (reaction/get returns it, zero counters included). Default: send a
+    // superset - stored ∪ picked ∪ preset (no truncation); with no stored
+    // palette found, preset ∪ picked. If a probe below learns this chat
+    // requires the exact stored palette, send that instead.
+    const learnedMode = paletteModes.get(effectiveChatId);
+    const palette = learnedMode === 'catalog' && catalog.length
+      ? catalog
+      : learnedMode === 'exact'
+        ? [...(resolved.palette ?? preset)]
+        : [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
 
-    const key = `${chatId}:${messageId}`;
+    const key = `${effectiveChatId}:${messageId}`;
     const norm = stripVariation(reaction);
-    const activeEmoji = getActiveReaction(message, messageId, chatId);
+    const activeEmoji = getActiveReaction(message, messageId, effectiveChatId) ?? resolved.mine;
+    void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] chatCandidates=[${chatCandidates.map((c) => `${c.value}(${c.source})`).join(',')}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
     try {
       if (activeEmoji && stripVariation(activeEmoji) === norm) {
-        const rem = await removeReaction(messageId, chatId, reaction);
+        const rem = await removeReaction(messageId, effectiveChatId, reaction);
+        void store.log(rem.ok ? 'ok' : 'err', 'rapi', `reaction/remove (toggle) -> code=${rem.code ?? 'none'} msg="${rem.message ?? ''}"`);
         if (rem.ok) {
           myReactions.delete(key);
           return { removed: true };
@@ -355,22 +557,74 @@
         myReactions.delete(key);
       }
 
-      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId, reactions, reaction });
-      if (add.ok) {
+      // One add-attempt shape for the primary send and every probe: log the
+      // probe label, verify 50000s via reaction/get on the attempted chat
+      // (self-hosted servers sometimes apply but answer 50000; nordby treats
+      // 50000 as success, we confirm when get can answer), and remember the
+      // winning palette mode - plus the chat route for catalog wins.
+      let lastRes = null;
+      const attempt = async (addChat, paletteToSend, modeOnSuccess, label) => {
+        const res = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: addChat, reactions: paletteToSend, reaction });
+        lastRes = res;
+        if (label) void store.log(res.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${label} -> code=${res.code ?? 'none'} msg="${res.message ?? ''}" emoji=${reaction} chat=${addChat} palette=[${paletteToSend.join(',')}]`);
+        let applied = res.ok;
+        if (!applied && String(res.code) === '50000') {
+          const check = await fetchMyReaction(messageId, addChat);
+          void store.log('info', 'rapi', `reaction/add ${label ? `probe ${label} ` : ''}50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
+          applied = !check.known || (check.emoji && stripVariation(check.emoji) === norm);
+        }
+        if (!applied) return false;
+        if (modeOnSuccess === 'catalog') {
+          // Catalog acceptance is per containing chat - never generalize it
+          // to the parent chat it was probed from.
+          rememberPaletteMode(addChat, 'catalog');
+          const winCand = chatCandidates.find((c) => c.value === addChat);
+          if (winCand?.el && typeof winCand.el === 'object') chatRoutes.set(winCand.el, addChat);
+        } else {
+          rememberPaletteMode(effectiveChatId, modeOnSuccess);
+        }
         rememberReaction(key, reaction);
-        return null;
+        return true;
+      };
+
+      const primaryMode = learnedMode === 'catalog' && catalog.length ? 'catalog' : learnedMode === 'exact' ? 'exact' : 'superset';
+      if (await attempt(effectiveChatId, palette, primaryMode, null)) return null;
+      const add = lastRes;
+
+      // Probes on 40000/50000, deduped by chat+palette: exact palettes on
+      // the resolved chat; catalog palettes only when no stored palette
+      // record exists (with a record, catalog answered 50000/unapplied on
+      // u.example.com v139; without one, catalog in the thread chat applied).
+      if (String(add.code) === '40000' || String(add.code) === '50000') {
+        const probes = [];
+        if (resolved.palette?.length) probes.push({ label: 'stored-exact', chat: effectiveChatId, palette: resolved.palette, mode: 'exact' });
+        probes.push({ label: 'preset-exact', chat: effectiveChatId, palette: preset, mode: 'exact' });
+        if (!resolved.palette?.length && catalog.length > preset.length) {
+          probes.push({ label: 'catalog', chat: effectiveChatId, palette: catalog, mode: 'catalog' });
+          for (const cand of chatCandidates.slice(0, 3)) probes.push({ label: `catalog@${cand.value}`, chat: cand.value, palette: catalog, mode: 'catalog' });
+        }
+        const seenProbes = new Set([`${effectiveChatId}:${palette.join(',')}`]);
+        for (const probe of probes) {
+          const probeKey = `${probe.chat}:${probe.palette.join(',')}`;
+          if (!probe.palette.length || seenProbes.has(probeKey)) continue;
+          seenProbes.add(probeKey);
+          if (await attempt(probe.chat, probe.palette, probe.mode, probe.label)) return null;
+        }
       }
 
       if (String(add.code) === '40000' && hasReactionOnMessage(message, reaction)) {
-        const rem = await removeReaction(messageId, chatId, reaction);
+        const rem = await removeReaction(messageId, effectiveChatId, reaction);
+        void store.log(rem.ok ? 'ok' : 'err', 'rapi', `reaction/remove (40000 fallback) -> code=${rem.code ?? 'none'} msg="${rem.message ?? ''}" emoji=${reaction}`);
         if (rem.ok) {
           myReactions.delete(key);
           return { removed: true };
         }
       }
 
+      void store.log('err', 'rapi', `reaction/add failed msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] code=${add.code ?? 'none'} msg="${add.message ?? ''}"`);
       const detail = !add.resOk ? `HTTP ${add.httpStatus}` : add.code ?? 'unexpected response';
-      return `VK Teams didn’t confirm ${reaction} (${detail}). If this message already has reactions, try its built-in reaction picker.`;
+      const outsideStored = resolved.palette?.length && !resolved.palette.includes(reaction);
+      return `VK Teams didn’t confirm ${reaction} (${detail}).${outsideStored ? ` Only reactions from this message’s set are accepted: ${resolved.palette.join(' ')}.` : ' If this message already has reactions, try its built-in reaction picker.'}`;
     } catch (error) {
       return error?.name === 'TimeoutError'
         ? 'VK Teams didn’t respond in time. Check the message before trying again.'
@@ -401,10 +655,11 @@
       const messageId = message?.getAttribute('data-arch-id') ?? '';
       const chatId = message?.getAttribute('data-parent-chat-sn');
       if (!/^(?:0|[1-9]\d*)$/.test(messageId) || !chatId) {
-        void store.log('err', 'picker', `Missing message identifiers (msgId=${messageId || 'none'}, chatId=${chatId || 'none'})`);
+        void store.log('err', 'picker', `Missing message identifiers (msgId=${messageId || 'none'}, chatId=${chatId || 'none'}) ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))}`);
         picker.toggle(btn, async () => 'Could not identify this message. Try scrolling or reopening.');
         return;
       }
+      void store.log('info', 'picker', `open msg=${messageId} chat=${chatId} pills=[${existingPillEmojis(message)}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
       const activeReaction = getActiveReaction(message, messageId, chatId);
       const controller = new AbortController();
       const handle = picker.toggle(
@@ -413,14 +668,15 @@
         { activeReaction, onClose: () => controller.abort() },
       );
       if (handle?.setActiveReaction) {
-        void fetchMyReaction(messageId, chatId, controller.signal).then(({ known, emoji }) => {
-          if (known && !controller.signal.aborted) handle.setActiveReaction(emoji);
+        void resolveChat(messageId, chatId, collectChatCandidates(message, chatId), controller.signal).then((resolved) => {
+          if (!controller.signal.aborted && (resolved.mine || resolved.palette)) handle.setActiveReaction(resolved.mine);
         });
       }
     }, true);
     menu.appendChild(btn);
   }
 
+  void store.log('info', 'load', `content ready at ${location.origin}`);
   document.querySelectorAll(MENU_SELECTOR).forEach(addButton);
   new MutationObserver((mutations) => {
     let menus = null;

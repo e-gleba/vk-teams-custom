@@ -11,6 +11,7 @@
   const CACHE_KEY = 'emojiKeywordsCache';
   const INSTANCES_KEY = 'vkTeamsInstances';
   const LOG_KEY = 'debugLog';
+  const DEBUG_KEY = 'debugLogging';
   const SCRIPT_ID = 'vk-teams-custom-content';
   const CONTENT_SCRIPTS = ['reactions.js', 'emoji-data.js', 'emoji-browser.js', 'chat-picker.js', 'content.js'];
   const BUNDLED_UNICODE_VERSION = 18;
@@ -114,7 +115,8 @@
 
   async function appendLog(level, scope, msg) {
     try {
-      const stored = await api.storage.local.get(LOG_KEY);
+      const stored = await api.storage.local.get([LOG_KEY, DEBUG_KEY]);
+      if (stored?.[DEBUG_KEY] !== true) return;
       const list = Array.isArray(stored?.[LOG_KEY]) ? stored[LOG_KEY] : [];
       const next = [...list, { ts: Date.now(), level, scope, msg: String(msg) }].slice(-LOG_LIMIT);
       await api.storage.local.set({ [LOG_KEY]: next });
@@ -318,6 +320,7 @@
         resOk: res.ok,
         httpStatus: res.status,
         code: code ?? null,
+        message: typeof data?.status?.message === 'string' ? data.status.message : null,
         results: data?.results ?? null,
       };
     } catch (error) {

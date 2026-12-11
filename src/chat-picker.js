@@ -267,6 +267,25 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       .log-line[data-level="ok"] { color: var(--ok); }
       .log-line[data-level="err"] { color: var(--danger); }
       .field { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+      .switch-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        min-height: 44px; padding: 6px 12px; border-radius: 9px;
+        background: var(--raised); font-size: 14px; cursor: pointer;
+      }
+      .switch-row input[type="checkbox"] {
+        appearance: none; -webkit-appearance: none; flex: none;
+        width: 44px; height: 24px; min-height: 0; margin: 0; padding: 0; border: 0;
+        border-radius: 999px; background: var(--border-strong); position: relative; cursor: pointer;
+        transition: background-color .15s;
+      }
+      .switch-row input[type="checkbox"]::after {
+        content: ""; position: absolute; top: 2px; left: 2px;
+        width: 20px; height: 20px; border-radius: 50%; background: #fff;
+        box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s;
+      }
+      .switch-row input[type="checkbox"]:checked { background: var(--accent); }
+      .switch-row input[type="checkbox"]:checked::after { transform: translateX(20px); }
+      .switch-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .card {
         display: grid;
         gap: 8px;
@@ -537,13 +556,14 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
           <section class="card" aria-labelledby="debug-title">
             <div class="row">
               <h2 id="debug-title">Debug log</h2>
-              <div class="actions">
+              <div class="actions" id="debug-actions" hidden>
                 <button id="test-error" type="button">Test error</button>
                 <button id="copy-logs" type="button">Copy</button>
                 <button id="clear-logs" type="button">Clear</button>
               </div>
             </div>
-            <div id="debug-log" class="log-box" role="log" aria-live="off">No log entries yet.</div>
+            <label class="switch-row"><span>Enable debug logging</span><input id="debug-toggle" type="checkbox" aria-label="Enable debug logging"/></label>
+            <div id="debug-log" class="log-box" role="log" aria-live="off" hidden>No log entries yet.</div>
           </section>
         </div>
       </section>`;
@@ -584,6 +604,13 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       const d = new Date(entry.ts || Date.now());
       const t = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
       return `${t} [${entry.scope || 'app'}] ${entry.msg}`;
+    }
+
+    function syncDebugVisibility() {
+      const enabled = store.debugLogging;
+      $('debug-toggle').checked = enabled;
+      $('debug-actions').hidden = !enabled;
+      $('debug-log').hidden = !enabled;
     }
 
     function renderLogs() {
@@ -780,6 +807,9 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
 
     async function pick(item) {
       if (busy || settings) return;
+      // Payload is the full catalog ordered preset-first (see withCatalog):
+      // content.js derives the 6-emoji preset from its head and uses the
+      // whole list only as a logged last-resort probe palette.
       const payload = emoji.withCatalog(nativePreset().emojis);
       busy = true;
       updateControls();
@@ -817,6 +847,13 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
 
     mode.addEventListener('click', () => setSettingsView(!settings));
     $('status-close').addEventListener('click', () => notify());
+    syncDebugVisibility();
+    $('debug-toggle').addEventListener('change', async () => {
+      const enabled = await store.setDebugLogging($('debug-toggle').checked);
+      if (enabled) void store.log('info', 'debug', 'Debug logging enabled');
+      syncDebugVisibility();
+      renderLogs();
+    });
     $('test-error').addEventListener('click', () => {
       void store.log('err', 'test', 'Simulated error: reaction/add -> HTTP 200 code=40000');
       if (settings && !modified()) setSettingsView(false, { keepNotice: true });
@@ -942,6 +979,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       renderReactions();
       renderChoices();
       renderEmojiData();
+      syncDebugVisibility();
       renderLogs();
       renderSlots($('default-preview'), base.emojis);
       selectManaged(base.id);
