@@ -267,6 +267,25 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       .log-line[data-level="ok"] { color: var(--ok); }
       .log-line[data-level="err"] { color: var(--danger); }
       .field { display: grid; gap: 5px; font-size: 13px; font-weight: 600; }
+      .switch-row {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        min-height: 44px; padding: 6px 12px; border-radius: 9px;
+        background: var(--raised); font-size: 14px; cursor: pointer;
+      }
+      .switch-row input[type="checkbox"] {
+        appearance: none; -webkit-appearance: none; flex: none;
+        width: 44px; height: 24px; min-height: 0; margin: 0; padding: 0; border: 0;
+        border-radius: 999px; background: var(--border-strong); position: relative; cursor: pointer;
+        transition: background-color .15s;
+      }
+      .switch-row input[type="checkbox"]::after {
+        content: ""; position: absolute; top: 2px; left: 2px;
+        width: 20px; height: 20px; border-radius: 50%; background: #fff;
+        box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .15s;
+      }
+      .switch-row input[type="checkbox"]:checked { background: var(--accent); }
+      .switch-row input[type="checkbox"]:checked::after { transform: translateX(20px); }
+      .switch-row input[type="checkbox"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
       .card {
         display: grid;
         gap: 8px;
@@ -543,7 +562,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
                 <button id="clear-logs" type="button">Clear</button>
               </div>
             </div>
-            <label class="hint"><input id="debug-toggle" type="checkbox"/> Enable debug logging (RAPI requests and picker context; off by default)</label>
+            <label class="switch-row"><span>Enable debug logging</span><input id="debug-toggle" type="checkbox" aria-label="Enable debug logging"/></label>
             <div id="debug-log" class="log-box" role="log" aria-live="off" hidden>No log entries yet.</div>
           </section>
         </div>
