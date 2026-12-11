@@ -780,7 +780,9 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
 
     async function pick(item) {
       if (busy || settings) return;
-      const payload = emoji.withCatalog(nativePreset().emojis);
+      // Send only the 6-emoji visible preset as the reaction palette (see
+      // setReaction in content.js); the picked emoji itself is sent separately.
+      const payload = [...nativePreset().emojis];
       busy = true;
       updateControls();
       notify(`Sending ${item}…`);
