@@ -10,6 +10,7 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
   const LEGACY_KEY = 'customReactions';
   const HISTORY_KEY = `${GLOBAL_HISTORY_KEY}:${INSTANCE}`;
   const LOG_KEY = 'debugLog';
+  const DEBUG_KEY = 'debugLogging';
   const HISTORY_LIMIT = 48;
   const LOG_LIMIT = 80;
   const NATIVE_SLOTS = 6;
@@ -75,6 +76,8 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
   let historyChanged = false;
   let logs = [];
   let logsChanged = false;
+  let debugEnabled = false;
+  let debugChanged = false;
   let historyWrite = Promise.resolve();
   let logWrite = Promise.resolve();
   const logListeners = new Set();
@@ -94,11 +97,16 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
       logs = normalizeLogs(changes[LOG_KEY].newValue);
       for (const fn of logListeners) fn(logs);
     }
+    if (Object.hasOwn(changes, DEBUG_KEY)) {
+      debugChanged = true;
+      debugEnabled = changes[DEBUG_KEY].newValue === true;
+    }
   });
 
-  const ready = storage.local.get([KEY, GLOBAL_KEY, LEGACY_KEY, HISTORY_KEY, GLOBAL_HISTORY_KEY, LOG_KEY]).then(async (stored) => {
+  const ready = storage.local.get([KEY, GLOBAL_KEY, LEGACY_KEY, HISTORY_KEY, GLOBAL_HISTORY_KEY, LOG_KEY, DEBUG_KEY]).then(async (stored) => {
     if (!historyChanged) history = normalizeHistory(stored[HISTORY_KEY] ?? stored[GLOBAL_HISTORY_KEY]);
     if (!logsChanged) logs = normalizeLogs(stored[LOG_KEY]);
+    if (!debugChanged) debugEnabled = stored[DEBUG_KEY] === true;
     const value = stored[KEY] ?? stored[GLOBAL_KEY];
     let legacy = stored[LEGACY_KEY];
     if (value === undefined && legacy === undefined) {
@@ -136,7 +144,15 @@ globalThis.VK_TEAMS_REACTIONS = (() => {
     get value() { return state; },
     get history() { return history; },
     get logs() { return logs; },
+    get debugLogging() { return debugEnabled; },
+    async setDebugLogging(value) {
+      debugChanged = true;
+      debugEnabled = !!value;
+      await storage.local.set({ [DEBUG_KEY]: debugEnabled });
+      return debugEnabled;
+    },
     log(level, scope, msg) {
+      if (!debugEnabled) return Promise.resolve();
       const entry = { ts: Date.now(), level, scope, msg: String(msg) };
       return updateLogs((items) => [...items, entry]);
     },

@@ -199,15 +199,18 @@
   function collectChatCandidates(message, currentChatId) {
     const found = [];
     const seen = new Set([currentChatId]);
-    const consider = (value, source) => {
+    const consider = (value, source, el) => {
       if (typeof value !== 'string' || seen.has(value) || !/^[^\s@]+@[^\s@]+$/.test(value)) return;
       seen.add(value);
-      found.push({ value, source });
+      found.push({ value, source, el });
     };
     let node = message;
     for (let depth = 0; node && depth < 10; depth++) {
       try {
-        for (const name of node.getAttributeNames?.() ?? []) consider(node.getAttribute(name), `${name}@${depth}`);
+        for (const name of node.getAttributeNames?.() ?? []) {
+          if (name === 'data-from') continue;
+          consider(node.getAttribute(name), `${name}@${depth}`, node);
+        }
       } catch {
         // ignore - logging/retry only
       }
@@ -450,6 +453,11 @@
   // message. Thread messages report the parent chat in data-parent-chat-sn,
   // so validate candidates by that palette record and cache the winner.
   const resolvedChats = new Map();
+  // Thread dialog element -> chat that really contains its messages,
+  // learned from palette records / successful catalog adds. Keyed by the
+  // dialog element (not the parent chat SN): one parent chat has many
+  // threads, each with its own chat. WeakMap so closed dialogs drop out.
+  const chatRoutes = new WeakMap();
   // Per resolved chat: which submitted-palette form the server accepted
   // ('superset' | 'exact'), learned from reaction/add outcomes.
   const paletteModes = new Map();
@@ -464,10 +472,22 @@
     const work = (async () => {
       const first = await fetchReactionState(messageId, chatId, signal);
       if (!signal?.aborted && first.palette?.length) return { chatId, palette: first.palette, mine: first.emoji };
+      const routedCand = (candidates ?? []).find((c) => c.el && chatRoutes.has(c.el));
+      const ordered = [];
+      if (routedCand) ordered.push(routedCand);
       for (const cand of (candidates ?? []).slice(0, 3)) {
+        if (cand.value !== chatId && !ordered.some((c) => c.value === cand.value)) ordered.push(cand);
+      }
+      for (const cand of ordered) {
         if (signal?.aborted) break;
         const state = await fetchReactionState(messageId, cand.value, signal);
-        if (state.palette?.length) return { chatId: cand.value, palette: state.palette, mine: state.emoji };
+        if (state.palette?.length) {
+          if (cand.el && typeof cand.el === 'object') chatRoutes.set(cand.el, cand.value);
+          return { chatId: cand.value, palette: state.palette, mine: state.emoji };
+        }
+        // Known route for this dialog with no palette record yet (fresh
+        // thread message): trust the route over the parent chat.
+        if (cand === routedCand) return { chatId: cand.value, palette: null, mine: state.emoji };
       }
       return { chatId, palette: null, mine: first.emoji };
     })();
@@ -537,63 +557,55 @@
         myReactions.delete(key);
       }
 
-      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: effectiveChatId, reactions: palette, reaction });
-      if (add.ok) {
-        rememberPaletteMode(effectiveChatId, learnedMode === 'catalog' && catalog.length ? 'catalog' : learnedMode === 'exact' ? 'exact' : 'superset');
-        rememberReaction(key, reaction);
-        return null;
-      }
-
-      // Self-hosted VK Teams sometimes applies reaction/add but answers 50000
-      // (internal/timeout) instead of 20000; nordby's extension treats 50000
-      // as success. Confirm via reaction/get when it can answer.
-      if (String(add.code) === '50000') {
-        const check = await fetchMyReaction(messageId, effectiveChatId);
-        void store.log('info', 'rapi', `reaction/add 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
-        if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
-          rememberPaletteMode(effectiveChatId, learnedMode === 'catalog' && catalog.length ? 'catalog' : learnedMode === 'exact' ? 'exact' : 'superset');
-          rememberReaction(key, reaction);
-          return null;
+      // One add-attempt shape for the primary send and every probe: log the
+      // probe label, verify 50000s via reaction/get on the attempted chat
+      // (self-hosted servers sometimes apply but answer 50000; nordby treats
+      // 50000 as success, we confirm when get can answer), and remember the
+      // winning palette mode - plus the chat route for catalog wins.
+      let lastRes = null;
+      const attempt = async (addChat, paletteToSend, modeOnSuccess, label) => {
+        const res = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: addChat, reactions: paletteToSend, reaction });
+        lastRes = res;
+        if (label) void store.log(res.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${label} -> code=${res.code ?? 'none'} msg="${res.message ?? ''}" emoji=${reaction} chat=${addChat} palette=[${paletteToSend.join(',')}]`);
+        let applied = res.ok;
+        if (!applied && String(res.code) === '50000') {
+          const check = await fetchMyReaction(messageId, addChat);
+          void store.log('info', 'rapi', `reaction/add ${label ? `probe ${label} ` : ''}50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
+          applied = !check.known || (check.emoji && stripVariation(check.emoji) === norm);
         }
-      }
+        if (!applied) return false;
+        rememberPaletteMode(effectiveChatId, modeOnSuccess);
+        if (modeOnSuccess === 'catalog') {
+          rememberPaletteMode(addChat, 'catalog');
+          const winCand = chatCandidates.find((c) => c.value === addChat);
+          if (winCand?.el && typeof winCand.el === 'object') chatRoutes.set(winCand.el, addChat);
+        }
+        rememberReaction(key, reaction);
+        return true;
+      };
 
-      // Probes on 40000/50000, deduped by chat+palette and each logged:
-      // stored-exact / preset-exact palettes on the resolved chat (some
-      // servers require equality - a superset answered 50000/unapplied on
-      // u.example.com v139), then the superset palette on the original
-      // parent chat (thread writes may belong there). Remember what worked.
+      const primaryMode = learnedMode === 'catalog' && catalog.length ? 'catalog' : learnedMode === 'exact' ? 'exact' : 'superset';
+      if (await attempt(effectiveChatId, palette, primaryMode, null)) return null;
+      const add = lastRes;
+
+      // Probes on 40000/50000, deduped by chat+palette: exact palettes on
+      // the resolved chat; catalog palettes only when no stored palette
+      // record exists (with a record, catalog answered 50000/unapplied on
+      // u.example.com v139; without one, catalog in the thread chat applied).
       if (String(add.code) === '40000' || String(add.code) === '50000') {
         const probes = [];
-        if (resolved.palette?.length) probes.push({ label: 'stored-exact', chat: effectiveChatId, palette: resolved.palette });
-        probes.push({ label: 'preset-exact', chat: effectiveChatId, palette: preset });
-        if (effectiveChatId !== chatId) probes.push({ label: 'parent-superset', chat: chatId, palette: [...new Set([...(resolved.palette ?? preset), reaction, ...preset])] });
-        if (catalog.length > preset.length) {
-          probes.push({ label: 'catalog', chat: effectiveChatId, palette: catalog });
-          for (const cand of chatCandidates.slice(0, 3)) probes.push({ label: `catalog@${cand.value}`, chat: cand.value, palette: catalog });
+        if (resolved.palette?.length) probes.push({ label: 'stored-exact', chat: effectiveChatId, palette: resolved.palette, mode: 'exact' });
+        probes.push({ label: 'preset-exact', chat: effectiveChatId, palette: preset, mode: 'exact' });
+        if (!resolved.palette?.length && catalog.length > preset.length) {
+          probes.push({ label: 'catalog', chat: effectiveChatId, palette: catalog, mode: 'catalog' });
+          for (const cand of chatCandidates.slice(0, 3)) probes.push({ label: `catalog@${cand.value}`, chat: cand.value, palette: catalog, mode: 'catalog' });
         }
         const seenProbes = new Set([`${effectiveChatId}:${palette.join(',')}`]);
         for (const probe of probes) {
           const probeKey = `${probe.chat}:${probe.palette.join(',')}`;
           if (!probe.palette.length || seenProbes.has(probeKey)) continue;
           seenProbes.add(probeKey);
-          const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: probe.chat, reactions: probe.palette, reaction });
-          void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${probe.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction} chat=${probe.chat} palette=[${probe.palette.join(',')}]`);
-          if (retry.ok) {
-            rememberPaletteMode(effectiveChatId, probe.label.startsWith('catalog') ? 'catalog' : probe.label === 'parent-superset' ? 'superset' : 'exact');
-              if (probe.label.startsWith('catalog')) rememberPaletteMode(probe.chat, 'catalog');
-            rememberReaction(key, reaction);
-            return null;
-          }
-          if (String(retry.code) === '50000') {
-            const check = await fetchMyReaction(messageId, probe.chat);
-            void store.log('info', 'rapi', `reaction/add probe ${probe.label} 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
-            if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
-              rememberPaletteMode(effectiveChatId, probe.label.startsWith('catalog') ? 'catalog' : probe.label === 'parent-superset' ? 'superset' : 'exact');
-              if (probe.label.startsWith('catalog')) rememberPaletteMode(probe.chat, 'catalog');
-              rememberReaction(key, reaction);
-              return null;
-            }
-          }
+          if (await attempt(probe.chat, probe.palette, probe.mode, probe.label)) return null;
         }
       }
 

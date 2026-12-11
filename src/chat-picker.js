@@ -543,6 +543,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
                 <button id="clear-logs" type="button">Clear</button>
               </div>
             </div>
+            <label class="hint"><input id="debug-toggle" type="checkbox"/> Enable debug logging (RAPI requests and picker context; off by default)</label>
             <div id="debug-log" class="log-box" role="log" aria-live="off">No log entries yet.</div>
           </section>
         </div>
@@ -820,6 +821,12 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
 
     mode.addEventListener('click', () => setSettingsView(!settings));
     $('status-close').addEventListener('click', () => notify());
+    $('debug-toggle').checked = store.debugLogging;
+    $('debug-toggle').addEventListener('change', async () => {
+      const enabled = await store.setDebugLogging($('debug-toggle').checked);
+      if (enabled) void store.log('info', 'debug', 'Debug logging enabled');
+      renderLogs();
+    });
     $('test-error').addEventListener('click', () => {
       void store.log('err', 'test', 'Simulated error: reaction/add -> HTTP 200 code=40000');
       if (settings && !modified()) setSettingsView(false, { keepNotice: true });
@@ -945,6 +952,7 @@ globalThis.VK_TEAMS_CHAT_PICKER = (() => {
       renderReactions();
       renderChoices();
       renderEmojiData();
+      $('debug-toggle').checked = store.debugLogging;
       renderLogs();
       renderSlots($('default-preview'), base.emojis);
       selectManaged(base.id);
