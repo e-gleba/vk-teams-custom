@@ -344,11 +344,10 @@
     // `reactions` is the 6-emoji visible preset, not the full catalog: VK Teams
     // stores it as the message's reaction palette on the first reaction, and
     // rejects/internal-errors (40000/50000) a catalog-sized palette there.
-    // On a message with no reactions yet, keep the picked emoji in the palette.
+    // Keep the picked emoji first in the sent palette: the server checks the
+    // reaction against the submitted palette even when the stored one is locked.
     const preset = [...new Set(Array.isArray(reactions) ? reactions : [])].slice(0, NATIVE_SLOTS);
-    const palette = reactionElements(message).length || preset.includes(reaction)
-      ? preset
-      : [reaction, ...preset].slice(0, NATIVE_SLOTS);
+    const palette = preset.includes(reaction) ? preset : [reaction, ...preset].slice(0, NATIVE_SLOTS);
 
     const key = `${chatId}:${messageId}`;
     const norm = stripVariation(reaction);
