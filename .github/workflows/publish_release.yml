@@ -56,12 +56,11 @@ jobs:
             --title "$TAG" \
             --generate-notes
 
-  # Optional hook: also publish the Firefox build to AMO (skipped until
-  # FIREFOX_PUBLISH_ENABLED=true - see publish_firefox.yml header for setup).
+  # Also publish the Firefox build to AMO (see publish_firefox.yml header
+  # for the one-time secret setup; runs on every release).
   publish-firefox:
     name: Publish Firefox to AMO
     needs: publish
-    if: vars.FIREFOX_PUBLISH_ENABLED == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/publish_firefox.yml

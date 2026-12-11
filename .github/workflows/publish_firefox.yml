@@ -1,8 +1,16 @@
 # yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
 # Publish the Firefox build to AMO (listed channel) with Mozilla's web-ext sign.
 #
-# DISABLED until a one-time manual setup is done (the job is gated on the
-# FIREFOX_PUBLISH_ENABLED repo variable, unset by default):
+# Always on: pushing a release tag (vX.Y.Z) builds, lints, signs, and
+# submits the listed build for AMO review automatically; the signed .xpi
+# is also kept as a workflow artifact. Publish Release also calls this
+# workflow after creating the GitHub Release (reusable workflow below), so
+# a normal release run publishes to AMO too - tag pushes made by
+# GITHUB_TOKEN inside that workflow would not trigger this file's push
+# trigger on their own. The version must be newer than the version
+# currently listed on AMO.
+#
+# One-time setup (only secrets, no enable switch):
 #   1. The add-on is already registered on AMO (first version was submitted
 #      manually), and manifests/firefox.json already carries its gecko.id.
 #   2. Create API credentials: sign in and open
@@ -12,15 +20,6 @@
 #      (These are the long-lived key/secret pair, not OAuth tokens.)
 #   3. Add them as repository secrets (repo Settings -> Secrets and
 #      variables -> Actions -> Secrets): AMO_JWT_ISSUER, AMO_JWT_SECRET.
-#   4. Enable publishing: same page -> Variables tab -> add
-#      FIREFOX_PUBLISH_ENABLED with value: true
-# After that, pushing a release tag (vX.Y.Z) builds, lints, signs, and
-# submits the listed build for AMO review automatically; the signed .xpi
-# is also kept as a workflow artifact. The version must be newer than the
-# version currently listed on AMO. Publish Release also calls this workflow
-# after creating the GitHub Release (reusable workflow below), so a normal
-# release run publishes to AMO too - tag pushes made by GITHUB_TOKEN inside
-# that workflow would not trigger this file's push trigger on their own.
 name: Publish Firefox
 
 on:
@@ -47,7 +46,6 @@ concurrency:
 
 jobs:
   publish-firefox:
-    if: vars.FIREFOX_PUBLISH_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -73,6 +71,7 @@ jobs:
 
       - name: Sign and publish to AMO
         run: |
+          [[ -n "$AMO_JWT_ISSUER" && -n "$AMO_JWT_SECRET" ]] || { echo "::error::AMO_JWT_ISSUER/AMO_JWT_SECRET secrets are not set (see header of publish_firefox.yml)"; exit 1; }
           ADDON_ID=$(node -p "require('./dist/firefox/manifest.json').browser_specific_settings.gecko.id")
           [[ -n "$ADDON_ID" ]] || { echo "::error::no gecko.id in dist/firefox/manifest.json"; exit 1; }
           npx --yes web-ext sign \
