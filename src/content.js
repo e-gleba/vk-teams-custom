@@ -156,6 +156,54 @@
     return reactionElements(message).some((el) => elementHasEmoji(el, norm));
   }
 
+  // Debug helpers for the picker log: where the message lives (thread panel
+  // vs main chat matters for reaction/add 40000s), its data-* attrs, its pills.
+  function messageDataAttrs(message) {
+    try {
+      const names = message?.getAttributeNames?.() ?? [];
+      return Object.fromEntries(names.filter((name) => name.startsWith('data-')).map((name) => [name, message.getAttribute(name)]));
+    } catch {
+      return {};
+    }
+  }
+
+  function messageContext(message) {
+    const chain = [];
+    let node = message;
+    for (let i = 0; node && i < 8; i++) {
+      const cls = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+      chain.push(cls || String(node.tagName ?? '?'));
+      node = node.parentElement ?? null;
+    }
+    let thread = '';
+    try {
+      const el = message?.closest?.('[class*="thread" i]');
+      if (el) thread = typeof el.className === 'string' ? el.className.trim().slice(0, 100) : String(el.tagName ?? '');
+    } catch {
+      // ignore - logging only
+    }
+    return `thread=${thread ? `"${thread}"` : 'no'} chain=${chain.join(' < ')}`;
+  }
+
+  function existingPillEmojis(message) {
+    try {
+      return reactionElements(message).map((el) => extractEmojiFromElement(el)).filter(Boolean).join(',');
+    } catch {
+      return '';
+    }
+  }
+
+  function summarizeResults(results) {
+    try {
+      const mine = extractMyReaction(results);
+      if (mine) return `mine=${mine}`;
+      const text = JSON.stringify(results ?? null);
+      return text ? text.slice(0, 240) : 'empty';
+    } catch {
+      return 'unserializable';
+    }
+  }
+
   function hasAccentHighlight(el) {
     try {
       const bg = getComputedStyle(el).backgroundColor;
@@ -256,6 +304,7 @@
     const envelope = JSON.stringify({ reqId: crypto.randomUUID(), aimsid });
     const params = JSON.stringify(extraParams);
     const body = `${envelope.slice(0, -1)},"params":{${rawMsgField},${params.slice(1)}}`;
+    void store.log('info', 'rapi', `${method} req ${rawMsgField} ${params.slice(0, 300)}`);
     const started = Date.now();
     const reqSignal = signal && typeof AbortSignal.any === 'function'
       ? AbortSignal.any([signal, AbortSignal.timeout(12000)])
@@ -269,11 +318,12 @@
       });
       const data = await res.json().catch(() => null);
       const code = data?.status?.code;
+      const statusMessage = typeof data?.status?.message === 'string' ? data.status.message : '';
       const ok = res.ok && String(code) === '20000';
       if (res.status === 401 || String(code) === '40100' || String(code) === '40300') aimsid = null;
       const ms = Date.now() - started;
-      void store.log(ok ? 'ok' : 'err', 'rapi', `${method} -> HTTP ${res.status} code=${code ?? 'none'} (${ms}ms) [${baseUrl}]`);
-      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null, results: data?.results ?? null };
+      void store.log(ok ? 'ok' : 'err', 'rapi', `${method} -> HTTP ${res.status} code=${code ?? 'none'}${statusMessage ? ` msg="${statusMessage.slice(0, 120)}"` : ''} results=${summarizeResults(data?.results)} (${ms}ms) [${baseUrl}]`);
+      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null, message: statusMessage || null, results: data?.results ?? null };
     } catch (directError) {
       if (signal?.aborted || directError?.name === 'AbortError') throw directError;
       if (directError?.name === 'TimeoutError') {
@@ -282,7 +332,7 @@
       }
       // Fallback through background worker in case page CSP blocks cross-origin RAPI fetch.
       const proxied = await sendProxyMessage({ type: 'rapi:proxy', url: endpoint, body });
-      if (signal?.aborted) return { ok: false, resOk: false, httpStatus: 0, code: null, results: null };
+      if (signal?.aborted) return { ok: false, resOk: false, httpStatus: 0, code: null, message: null, results: null };
       const ms = Date.now() - started;
       if (proxied?.timeout) {
         const err = new Error('Timeout');
@@ -292,7 +342,7 @@
       }
       if (proxied && (proxied.httpStatus || proxied.code !== undefined)) {
         if (proxied.httpStatus === 401 || String(proxied.code) === '40100' || String(proxied.code) === '40300') aimsid = null;
-        void store.log(proxied.ok ? 'ok' : 'err', 'rapi', `${method} (proxy) -> HTTP ${proxied.httpStatus} code=${proxied.code ?? 'none'} (${ms}ms) [${baseUrl}]`);
+        void store.log(proxied.ok ? 'ok' : 'err', 'rapi', `${method} (proxy) -> HTTP ${proxied.httpStatus} code=${proxied.code ?? 'none'}${proxied.message ? ` msg="${String(proxied.message).slice(0, 120)}"` : ''} results=${summarizeResults(proxied.results)} (${ms}ms) [${baseUrl}]`);
         return proxied;
       }
       void store.log('err', 'rapi', `${method} failed: ${directError?.message || proxied?.error || 'network error'} [${baseUrl}]`);
@@ -352,9 +402,11 @@
     const key = `${chatId}:${messageId}`;
     const norm = stripVariation(reaction);
     const activeEmoji = getActiveReaction(message, messageId, chatId);
+    void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} emoji=${reaction} palette=[${palette.join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))}`);
     try {
       if (activeEmoji && stripVariation(activeEmoji) === norm) {
         const rem = await removeReaction(messageId, chatId, reaction);
+        void store.log(rem.ok ? 'ok' : 'err', 'rapi', `reaction/remove (toggle) -> code=${rem.code ?? 'none'} msg="${rem.message ?? ''}"`);
         if (rem.ok) {
           myReactions.delete(key);
           return { removed: true };
@@ -374,6 +426,7 @@
       // as success. Confirm via reaction/get when it can answer.
       if (String(add.code) === '50000') {
         const check = await fetchMyReaction(messageId, chatId);
+        void store.log('info', 'rapi', `reaction/add 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
         if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
           rememberReaction(key, reaction);
           return null;
@@ -382,12 +435,14 @@
 
       if (String(add.code) === '40000' && hasReactionOnMessage(message, reaction)) {
         const rem = await removeReaction(messageId, chatId, reaction);
+        void store.log(rem.ok ? 'ok' : 'err', 'rapi', `reaction/remove (40000 fallback) -> code=${rem.code ?? 'none'} msg="${rem.message ?? ''}" emoji=${reaction}`);
         if (rem.ok) {
           myReactions.delete(key);
           return { removed: true };
         }
       }
 
+      void store.log('err', 'rapi', `reaction/add failed msg=${messageId} chat=${chatId} emoji=${reaction} palette=[${palette.join(',')}] code=${add.code ?? 'none'} msg="${add.message ?? ''}"`);
       const detail = !add.resOk ? `HTTP ${add.httpStatus}` : add.code ?? 'unexpected response';
       return `VK Teams didn’t confirm ${reaction} (${detail}). If this message already has reactions, try its built-in reaction picker.`;
     } catch (error) {
@@ -420,10 +475,11 @@
       const messageId = message?.getAttribute('data-arch-id') ?? '';
       const chatId = message?.getAttribute('data-parent-chat-sn');
       if (!/^(?:0|[1-9]\d*)$/.test(messageId) || !chatId) {
-        void store.log('err', 'picker', `Missing message identifiers (msgId=${messageId || 'none'}, chatId=${chatId || 'none'})`);
+        void store.log('err', 'picker', `Missing message identifiers (msgId=${messageId || 'none'}, chatId=${chatId || 'none'}) ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))}`);
         picker.toggle(btn, async () => 'Could not identify this message. Try scrolling or reopening.');
         return;
       }
+      void store.log('info', 'picker', `open msg=${messageId} chat=${chatId} pills=[${existingPillEmojis(message)}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))}`);
       const activeReaction = getActiveReaction(message, messageId, chatId);
       const controller = new AbortController();
       const handle = picker.toggle(
@@ -440,6 +496,7 @@
     menu.appendChild(btn);
   }
 
+  void store.log('info', 'load', `content ready at ${location.origin}`);
   document.querySelectorAll(MENU_SELECTOR).forEach(addButton);
   new MutationObserver((mutations) => {
     let menus = null;
