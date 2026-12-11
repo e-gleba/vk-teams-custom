@@ -55,3 +55,16 @@ jobs:
             --verify-tag \
             --title "$TAG" \
             --generate-notes
+
+  # Optional hook: also publish the Firefox build to AMO (skipped until
+  # FIREFOX_PUBLISH_ENABLED=true - see publish_firefox.yml header for setup).
+  publish-firefox:
+    name: Publish Firefox to AMO
+    needs: publish
+    if: vars.FIREFOX_PUBLISH_ENABLED == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/publish_firefox.yml
+    with:
+      tag: ${{ inputs.tag }}
+    secrets: inherit

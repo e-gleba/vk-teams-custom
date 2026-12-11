@@ -17,7 +17,10 @@
 # After that, pushing a release tag (vX.Y.Z) builds, lints, signs, and
 # submits the listed build for AMO review automatically; the signed .xpi
 # is also kept as a workflow artifact. The version must be newer than the
-# version currently listed on AMO.
+# version currently listed on AMO. Publish Release also calls this workflow
+# after creating the GitHub Release (reusable workflow below), so a normal
+# release run publishes to AMO too - tag pushes made by GITHUB_TOKEN inside
+# that workflow would not trigger this file's push trigger on their own.
 name: Publish Firefox
 
 on:
@@ -27,6 +30,12 @@ on:
     inputs:
       tag:
         description: 'Version tag to publish, e.g. v0.1.0 (defaults to the ref name)'
+        required: false
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Version tag to publish, e.g. v0.1.0'
         required: false
         type: string
 
