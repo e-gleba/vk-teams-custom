@@ -193,6 +193,56 @@
     }
   }
 
+  // Chat/thread ids are not always on the message itself (thread panel may
+  // carry them on ancestors or in the URL) - collect every "@"-shaped
+  // candidate above the message so a 40000 can be retried with the right chat.
+  function collectChatCandidates(message, currentChatId) {
+    const found = [];
+    const seen = new Set([currentChatId]);
+    const consider = (value, source) => {
+      if (typeof value !== 'string' || seen.has(value) || !/^[^\s@]+@[^\s@]+$/.test(value)) return;
+      seen.add(value);
+      found.push({ value, source });
+    };
+    let node = message;
+    for (let depth = 0; node && depth < 10; depth++) {
+      try {
+        for (const name of node.getAttributeNames?.() ?? []) consider(node.getAttribute(name), `${name}@${depth}`);
+      } catch {
+        // ignore - logging/retry only
+      }
+      node = node.parentElement ?? null;
+    }
+    try {
+      const fromUrl = decodeURIComponent(location.href ?? '').match(/[\w.+-]+@[\w.-]+/)?.[0];
+      if (fromUrl) consider(fromUrl, 'url');
+    } catch {
+      // ignore
+    }
+    return found;
+  }
+
+  function ancestorChatAttrs(message) {
+    const parts = [];
+    let node = message;
+    for (let depth = 0; node && depth < 6; depth++) {
+      const attrs = {};
+      try {
+        for (const name of node.getAttributeNames?.() ?? []) {
+          if (!/chat|thread/i.test(name)) continue;
+          const value = node.getAttribute(name);
+          if (value) attrs[name] = value.slice(0, 80);
+        }
+      } catch {
+        // ignore - logging only
+      }
+      const cls = typeof node.className === 'string' ? node.className.trim().split(/\s+/).filter(Boolean).slice(0, 2).join('.') : '';
+      parts.push(`${cls || String(node.tagName ?? '?')}${Object.keys(attrs).length ? `{${JSON.stringify(attrs)}}` : ''}`);
+      node = node.parentElement ?? null;
+    }
+    return parts.join(' < ');
+  }
+
   function summarizeResults(results) {
     try {
       const mine = extractMyReaction(results);
@@ -402,7 +452,8 @@
     const key = `${chatId}:${messageId}`;
     const norm = stripVariation(reaction);
     const activeEmoji = getActiveReaction(message, messageId, chatId);
-    void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} emoji=${reaction} palette=[${palette.join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))}`);
+    const chatCandidates = collectChatCandidates(message, chatId);
+    void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} emoji=${reaction} palette=[${palette.join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] chatCandidates=[${chatCandidates.map((c) => `${c.value}(${c.source})`).join(',')}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
     try {
       if (activeEmoji && stripVariation(activeEmoji) === norm) {
         const rem = await removeReaction(messageId, chatId, reaction);
@@ -430,6 +481,31 @@
         if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
           rememberReaction(key, reaction);
           return null;
+        }
+      }
+
+      // 40000 fallbacks, each logged: exact default palette first (server may
+      // store/validate that as the visible set), then alternative chat ids
+      // found above the message (thread chats may differ from the parent chat).
+      if (String(add.code) === '40000') {
+        const attempts = [{ label: 'default-palette', chat: chatId, palette: preset }];
+        for (const cand of chatCandidates.slice(0, 2)) attempts.push({ label: `alt-chat ${cand.value} (${cand.source})`, chat: cand.value, palette: preset });
+        if (chatCandidates.length) attempts.push({ label: `alt-chat-picked ${chatCandidates[0].value}`, chat: chatCandidates[0].value, palette });
+        for (const attempt of attempts) {
+          if (!attempt.palette.length || (attempt.chat === chatId && attempt.palette.join(',') === palette.join(','))) continue;
+          const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: attempt.chat, reactions: attempt.palette, reaction });
+          void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add retry ${attempt.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction}`);
+          if (retry.ok) {
+            rememberReaction(key, reaction);
+            return null;
+          }
+          if (String(retry.code) === '50000') {
+            const check = await fetchMyReaction(messageId, attempt.chat);
+            if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
+              rememberReaction(key, reaction);
+              return null;
+            }
+          }
         }
       }
 
@@ -479,7 +555,7 @@
         picker.toggle(btn, async () => 'Could not identify this message. Try scrolling or reopening.');
         return;
       }
-      void store.log('info', 'picker', `open msg=${messageId} chat=${chatId} pills=[${existingPillEmojis(message)}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))}`);
+      void store.log('info', 'picker', `open msg=${messageId} chat=${chatId} pills=[${existingPillEmojis(message)}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
       const activeReaction = getActiveReaction(message, messageId, chatId);
       const controller = new AbortController();
       const handle = picker.toggle(
