@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/e-gleba/vk-teams-custom/ci.yml?branch=main&label=ci" alt="ci"/></a>
   <a href="https://github.com/e-gleba/vk-teams-custom/releases"><img src="https://img.shields.io/github/v/release/e-gleba/vk-teams-custom" alt="release"/></a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/vk-teams-custom-emoji/"><img src="https://img.shields.io/amo/v/vk-teams-custom-emoji?label=firefox%20addons" alt="Firefox Add-ons"/></a>
 </p>
 
 <p align="center">
@@ -26,7 +27,7 @@ Universal browser extension for reacting to **messages with any Unicode emoji** 
 
 Download the latest package from [Releases](https://github.com/e-gleba/vk-teams-custom/releases):
 - **Chromium browsers** (Chrome, Yandex, Edge, Brave): unzip `vk-teams-custom-chromium-*.zip`
-- **Firefox Desktop & Android**: use `vk-teams-custom-firefox-*.xpi` (or unzip `vk-teams-custom-firefox-*.zip`)
+- **Firefox Desktop & Android**: install the signed build from [Firefox Add-ons](https://addons.mozilla.org/en-US/firefox/addon/vk-teams-custom-emoji/), or use `vk-teams-custom-firefox-*.xpi` (or unzip `vk-teams-custom-firefox-*.zip`) from [Releases](https://github.com/e-gleba/vk-teams-custom/releases)
 
 ### Option 2 — Build from source
 
