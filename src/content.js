@@ -8,6 +8,7 @@
   const api = globalThis.browser ?? globalThis.chrome;
   const store = globalThis.VK_TEAMS_REACTIONS;
   const picker = globalThis.VK_TEAMS_CHAT_PICKER;
+  const NATIVE_SLOTS = store?.NATIVE_SLOTS ?? 6;
 
   const INSTANCES_KEY = 'vkTeamsInstances';
   const MESSAGE_SELECTOR = '.imMessage, .im-message';
@@ -339,7 +340,15 @@
         return 'Your VK Teams session could not be found. Sign in again and retry.';
       }
     }
-    if (!reactions.includes(reaction)) return 'Choose an emoji from the catalog.';
+    if (typeof reaction !== 'string' || !reaction) return 'Choose an emoji from the catalog.';
+    // `reactions` is the 6-emoji visible preset, not the full catalog: VK Teams
+    // stores it as the message's reaction palette on the first reaction, and
+    // rejects/internal-errors (40000/50000) a catalog-sized palette there.
+    // On a message with no reactions yet, keep the picked emoji in the palette.
+    const preset = [...new Set(Array.isArray(reactions) ? reactions : [])].slice(0, NATIVE_SLOTS);
+    const palette = reactionElements(message).length || preset.includes(reaction)
+      ? preset
+      : [reaction, ...preset].slice(0, NATIVE_SLOTS);
 
     const key = `${chatId}:${messageId}`;
     const norm = stripVariation(reaction);
@@ -355,10 +364,21 @@
         myReactions.delete(key);
       }
 
-      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId, reactions, reaction });
+      const add = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId, reactions: palette, reaction });
       if (add.ok) {
         rememberReaction(key, reaction);
         return null;
+      }
+
+      // Self-hosted VK Teams sometimes applies reaction/add but answers 50000
+      // (internal/timeout) instead of 20000; nordby's extension treats 50000
+      // as success. Confirm via reaction/get when it can answer.
+      if (String(add.code) === '50000') {
+        const check = await fetchMyReaction(messageId, chatId);
+        if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
+          rememberReaction(key, reaction);
+          return null;
+        }
       }
 
       if (String(add.code) === '40000' && hasReactionOnMessage(message, reaction)) {
