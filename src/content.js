@@ -553,28 +553,33 @@
         }
       }
 
-      // Probes on 40000/50000: some servers require the submitted palette to
-      // equal the stored one exactly (a superset answered 50000/unapplied
-      // for a beetle pick on u.example.com v139). Try stored-exact, then
-      // preset-exact; remember which form worked for this resolved chat.
+      // Probes on 40000/50000, deduped by chat+palette and each logged:
+      // stored-exact / preset-exact palettes on the resolved chat (some
+      // servers require equality - a superset answered 50000/unapplied on
+      // u.example.com v139), then the superset palette on the original
+      // parent chat (thread writes may belong there). Remember what worked.
       if (String(add.code) === '40000' || String(add.code) === '50000') {
         const probes = [];
-        if (resolved.palette?.length) probes.push({ label: 'stored-exact', palette: resolved.palette });
-        probes.push({ label: 'preset-exact', palette: preset });
+        if (resolved.palette?.length) probes.push({ label: 'stored-exact', chat: effectiveChatId, palette: resolved.palette });
+        probes.push({ label: 'preset-exact', chat: effectiveChatId, palette: preset });
+        if (effectiveChatId !== chatId) probes.push({ label: 'parent-superset', chat: chatId, palette: [...new Set([...(resolved.palette ?? preset), reaction, ...preset])] });
+        const seenProbes = new Set([`${effectiveChatId}:${palette.join(',')}`]);
         for (const probe of probes) {
-          if (!probe.palette.length || probe.palette.join(',') === palette.join(',')) continue;
-          const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: effectiveChatId, reactions: probe.palette, reaction });
-          void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${probe.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction} palette=[${probe.palette.join(',')}]`);
+          const probeKey = `${probe.chat}:${probe.palette.join(',')}`;
+          if (!probe.palette.length || seenProbes.has(probeKey)) continue;
+          seenProbes.add(probeKey);
+          const retry = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: probe.chat, reactions: probe.palette, reaction });
+          void store.log(retry.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${probe.label} -> code=${retry.code ?? 'none'} msg="${retry.message ?? ''}" emoji=${reaction} chat=${probe.chat} palette=[${probe.palette.join(',')}]`);
           if (retry.ok) {
-            rememberPaletteMode(effectiveChatId, 'exact');
+            rememberPaletteMode(effectiveChatId, probe.label === 'parent-superset' ? 'superset' : 'exact');
             rememberReaction(key, reaction);
             return null;
           }
           if (String(retry.code) === '50000') {
-            const check = await fetchMyReaction(messageId, effectiveChatId);
+            const check = await fetchMyReaction(messageId, probe.chat);
             void store.log('info', 'rapi', `reaction/add probe ${probe.label} 50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
             if (!check.known || (check.emoji && stripVariation(check.emoji) === norm)) {
-              rememberPaletteMode(effectiveChatId, 'exact');
+              rememberPaletteMode(effectiveChatId, probe.label === 'parent-superset' ? 'superset' : 'exact');
               rememberReaction(key, reaction);
               return null;
             }
@@ -593,7 +598,8 @@
 
       void store.log('err', 'rapi', `reaction/add failed msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] code=${add.code ?? 'none'} msg="${add.message ?? ''}"`);
       const detail = !add.resOk ? `HTTP ${add.httpStatus}` : add.code ?? 'unexpected response';
-      return `VK Teams didn’t confirm ${reaction} (${detail}). If this message already has reactions, try its built-in reaction picker.`;
+      const outsideStored = resolved.palette?.length && !resolved.palette.includes(reaction);
+      return `VK Teams didn’t confirm ${reaction} (${detail}).${outsideStored ? ` Only reactions from this message’s set are accepted: ${resolved.palette.join(' ')}.` : ' If this message already has reactions, try its built-in reaction picker.'}`;
     } catch (error) {
       return error?.name === 'TimeoutError'
         ? 'VK Teams didn’t respond in time. Check the message before trying again.'
