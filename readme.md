@@ -5,14 +5,16 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/e-gleba/vk-teams-custom/ci.yml?branch=main&label=ci" alt="ci"/></a>
-  <a href="https://github.com/e-gleba/vk-teams-custom/releases"><img src="https://img.shields.io/github/v/release/e-gleba/vk-teams-custom" alt="release"/></a>
-  <a href="https://addons.mozilla.org/en-US/firefox/addon/vk-teams-custom-emoji/"><img src="https://img.shields.io/amo/v/vk-teams-custom-emoji?label=firefox%20addons" alt="Firefox Add-ons"/></a>
+  <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/e-gleba/vk-teams-custom/ci.yml?branch=main&amp;label=ci&amp;style=flat-square" alt="CI status"/></a>
+  <a href="https://github.com/e-gleba/vk-teams-custom/releases"><img src="https://img.shields.io/github/v/release/e-gleba/vk-teams-custom?style=flat-square" alt="GitHub release"/></a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/vk-teams-custom-emoji/"><img src="https://img.shields.io/amo/v/vk-teams-custom-emoji?label=firefox%20addons&amp;style=flat-square" alt="Firefox Add-ons version"/></a>
+  <a href="https://addons.mozilla.org/en-US/firefox/addon/vk-teams-custom-emoji/"><img src="https://img.shields.io/amo/users/vk-teams-custom-emoji?label=firefox%20users&amp;style=flat-square" alt="Firefox Add-ons users"/></a>
+  <a href="license.md"><img src="https://img.shields.io/github/license/e-gleba/vk-teams-custom?style=flat-square" alt="License: MIT"/></a>
 </p>
 
 <p align="center">
-  <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/%E2%96%B6_run-ci-2ea44f" alt="Run CI"/></a>
-  <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/publish_release.yml"><img src="https://img.shields.io/badge/%E2%96%B6_run-release-2ea44f" alt="Run release"/></a>
+  <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/ci.yml"><img src="https://img.shields.io/badge/%E2%96%B6_run-ci-2ea44f?style=flat-square" alt="Run CI"/></a>
+  <a href="https://github.com/e-gleba/vk-teams-custom/actions/workflows/publish_release.yml"><img src="https://img.shields.io/badge/%E2%96%B6_run-release-2ea44f?style=flat-square" alt="Run release"/></a>
 </p>
 
 <p align="center">
