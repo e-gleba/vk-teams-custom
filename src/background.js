@@ -318,6 +318,7 @@
         resOk: res.ok,
         httpStatus: res.status,
         code: code ?? null,
+        message: typeof data?.status?.message === 'string' ? data.status.message : null,
         results: data?.results ?? null,
       };
     } catch (error) {
