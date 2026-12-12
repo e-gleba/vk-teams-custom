@@ -1,7 +1,6 @@
 // Passive read-only MAIN-world network tap for VK Teams Web (runs at document_start).
-// Captures the app's own buddylist, histDlgState, hiddenChat, myInfo, archive, and search
-// responses so the Quick Switcher has the complete, real-time chat index & exact unread counts
-// with zero extra network requests and zero modification to page traffic.
+// Buffers early buddylist/histDlgState/myInfo events captured before document_idle and
+// replays them when quick-switcher.js signals ready, giving a complete real-time chat index.
 (() => {
   'use strict';
 
@@ -9,7 +8,12 @@
   globalThis.__VK_TEAMS_CUSTOM_TAP = true;
 
   const CHANNEL = '__vkTeamsCustomTap';
-  const RELEVANT_URL_RE = /(?:fetchEvents|\/api\/v\d+\/(?:rapi|wim)\/)/i;
+  const READY_SIGNAL = '__vkTeamsCustomTapReady';
+  const RELEVANT_URL_RE = /(?:fetchEvents|\/bos\/|\/aim\/|\/api\/v\d+\/|\/rapi\/|\/wim\/)/i;
+  const BUFFER_LIMIT = 120;
+
+  let consumerReady = false;
+  const earlyBuffer = [];
 
   function extractMessageText(msg) {
     if (!msg || typeof msg !== 'object') return '';
@@ -44,9 +48,19 @@
       }
     };
 
-    // 1. WIM fetchEvents stream: response.data.events[]
-    const events = data?.response?.data?.events;
-    if (Array.isArray(events)) {
+    // startSession response carries myInfo directly under response.data.myInfo
+    if (typeof data?.response?.data?.myInfo?.aimId === 'string') {
+      mySn = data.response.data.myInfo.aimId;
+    }
+
+    // 1. WIM fetchEvents stream: response.data.events[] (or top-level events[])
+    const events = Array.isArray(data?.response?.data?.events)
+      ? data.response.data.events
+      : Array.isArray(data?.events)
+        ? data.events
+        : null;
+
+    if (events) {
       for (const ev of events) {
         const type = ev?.type;
         const d = ev?.eventData;
@@ -164,14 +178,33 @@
     };
   }
 
+  function dispatchPayload(payload) {
+    if (!consumerReady) {
+      if (earlyBuffer.length >= BUFFER_LIMIT) earlyBuffer.shift();
+      earlyBuffer.push(payload);
+    }
+    window.postMessage(payload, location.origin);
+  }
+
   function emit(data, url) {
     try {
       const payload = extractPayload(data, url);
-      if (payload) window.postMessage(payload, location.origin);
+      if (payload) dispatchPayload(payload);
     } catch {
       // never interfere with page execution
     }
   }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window || event.origin !== location.origin) return;
+    if (event.data?.[READY_SIGNAL] === 1) {
+      consumerReady = true;
+      while (earlyBuffer.length) {
+        const next = earlyBuffer.shift();
+        try { window.postMessage(next, location.origin); } catch { /* ignore */ }
+      }
+    }
+  });
 
   // Wrap fetch passively
   const nativeFetch = window.fetch;

@@ -13,6 +13,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   const MRU_KEY = `switcherMru:${INSTANCE}`;
   const INDEX_KEY = `chatIndex:${INSTANCE}`;
   const TAP_CHANNEL = '__vkTeamsCustomTap';
+  const TAP_READY = '__vkTeamsCustomTapReady';
   const MRU_LIMIT = 30;
   const INDEX_LIMIT = 400;
   const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1669,7 +1670,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     root.append(dialog);
 
     host.addEventListener('pointerdown', (e) => {
-      if (e.target === host) closeModal({ restoreFocus: true });
+      if (!e.composedPath().includes(dialog)) closeModal({ restoreFocus: true });
     });
 
     // State
@@ -2206,6 +2207,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     };
     setMode('insert');
     renderList();
+    if (!hasApiSnapshot) void harvestPageStorage();
     if (initialQuery) scheduleRemoteSearch();
   }
 
@@ -2237,11 +2239,170 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     }
   }
 
+  // Bounded, read-only harvester for VK Teams Web's own IndexedDB / localStorage chat cache.
+  // Recovers the full chat list even when VK Teams resumes a cached session on reload without
+  // re-requesting buddylist over the network.
+  function harvestChatObjects(rootVal, outChats, outPersons, deadline, depth = 0) {
+    if (!rootVal || depth > 4 || performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
+    if (Array.isArray(rootVal)) {
+      const cap = Math.min(rootVal.length, 400);
+      for (let i = 0; i < cap; i++) {
+        harvestChatObjects(rootVal[i], outChats, outPersons, deadline, depth + 1);
+        if (performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
+      }
+      return;
+    }
+    if (typeof rootVal !== 'object') return;
+
+    const rawSn = typeof rootVal.sn === 'string' ? rootVal.sn
+      : typeof rootVal.aimId === 'string' ? rootVal.aimId
+        : typeof rootVal.chatId === 'string' ? rootVal.chatId
+          : '';
+    const sn = rawSn.trim();
+    const looksLikeSn = sn && (sn.includes('@') || /^\d{4,12}$/.test(sn));
+    if (looksLikeSn) {
+      const name = String(
+        rootVal.friendly || rootVal.name || rootVal.title || rootVal.displayName || rootVal.displayId || '',
+      ).trim();
+      const unread = typeof rootVal.unreadCnt === 'number' ? rootVal.unreadCnt
+        : typeof rootVal.unreadCount === 'number' ? rootVal.unreadCount
+          : typeof rootVal.unreads === 'number' ? rootVal.unreads
+            : undefined;
+      const mentions = rootVal.unreadMentionMeCount ?? rootVal.unreadMentionsMeCount ?? rootVal.unreadMentions;
+      const hasMeta = Boolean(
+        name
+        || typeof unread === 'number'
+        || typeof rootVal.archived === 'boolean'
+        || typeof rootVal.inArchive === 'boolean'
+        || rootVal.lastMsgId != null,
+      );
+      if (hasMeta) {
+        if (name && name !== sn) outPersons[sn] = name;
+        const rec = { sn };
+        if (name) rec.name = name;
+        if (typeof rootVal.chatType === 'string') rec.chatType = rootVal.chatType;
+        if (typeof unread === 'number') rec.unread = unread;
+        if (typeof mentions === 'number') rec.mentions = mentions;
+        if (typeof rootVal.attention === 'boolean') rec.attention = rootVal.attention;
+        if (typeof rootVal.archived === 'boolean') rec.archived = rootVal.archived;
+        if (typeof rootVal.inArchive === 'boolean') rec.archived = rootVal.inArchive;
+        if (typeof rootVal.muted === 'boolean') rec.muted = rootVal.muted;
+        if (typeof rootVal.mute === 'boolean') rec.muted = rootVal.mute;
+        if (typeof rootVal.pinned === 'boolean') rec.pinned = rootVal.pinned;
+        if (rootVal.lastMsgId != null) rec.lastMsgId = String(rootVal.lastMsgId);
+        if (typeof rootVal.lastMsgTime === 'number') rec.lastAt = rootVal.lastMsgTime;
+        else if (typeof rootVal.time === 'number' && rootVal.time > 1e9 && rootVal.time < 3e9) rec.lastAt = rootVal.time;
+        outChats.push(rec);
+        return;
+      }
+    }
+
+    const keys = Object.keys(rootVal);
+    const cap = Math.min(keys.length, 250);
+    for (let i = 0; i < cap; i++) {
+      const val = rootVal[keys[i]];
+      if (val && typeof val === 'object') {
+        harvestChatObjects(val, outChats, outPersons, deadline, depth + 1);
+        if (performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
+      }
+    }
+  }
+
+  async function harvestPageStorage() {
+    const deadline = performance.now() + 80;
+    const chats = [];
+    const persons = {};
+
+    // 1. Lightweight localStorage JSON scan (only keys mentioning dialog/chat/buddy/contact/recent/store)
+    try {
+      for (let i = 0; i < localStorage.length && performance.now() < deadline; i++) {
+        const key = localStorage.key(i) || '';
+        if (!/(?:dialog|chat|buddy|contact|recent|state|store|redux|im)/i.test(key)) continue;
+        const raw = localStorage.getItem(key);
+        if (!raw || raw.length < 20 || raw.length > 1_500_000 || (raw[0] !== '{' && raw[0] !== '[')) continue;
+        try {
+          harvestChatObjects(JSON.parse(raw), chats, persons, deadline, 0);
+        } catch {
+          // ignore non-JSON entries
+        }
+      }
+    } catch {
+      // ignore storage access errors
+    }
+
+    // 2. Read-only IndexedDB scan via standard indexedDB.databases()
+    if (typeof indexedDB?.databases === 'function' && performance.now() < deadline) {
+      try {
+        const dbs = await indexedDB.databases();
+        for (const info of Array.isArray(dbs) ? dbs.slice(0, 6) : []) {
+          if (!info?.name || performance.now() >= deadline) break;
+          await new Promise((resolve) => {
+            let settled = false;
+            const done = () => { if (!settled) { settled = true; resolve(); } };
+            const timer = setTimeout(done, 45);
+            try {
+              const req = indexedDB.open(info.name);
+              req.onerror = () => { clearTimeout(timer); done(); };
+              req.onblocked = () => { clearTimeout(timer); done(); };
+              req.onsuccess = () => {
+                const db = req.result;
+                try {
+                  const storeNames = [...db.objectStoreNames].filter((n) => (
+                    /(?:dialog|chat|buddy|contact|recent|person|user|state|archive|folder|dlg|cl)/i.test(n)
+                  ));
+                  if (!storeNames.length) {
+                    db.close();
+                    clearTimeout(timer);
+                    done();
+                    return;
+                  }
+                  const tx = db.transaction(storeNames, 'readonly');
+                  tx.oncomplete = () => { db.close(); clearTimeout(timer); done(); };
+                  tx.onerror = () => { db.close(); clearTimeout(timer); done(); };
+                  tx.onabort = () => { db.close(); clearTimeout(timer); done(); };
+                  for (const name of storeNames) {
+                    try {
+                      const st = tx.objectStore(name);
+                      const getReq = typeof st.getAll === 'function' ? st.getAll(undefined, 350) : null;
+                      if (getReq) {
+                        getReq.onsuccess = () => {
+                          harvestChatObjects(getReq.result, chats, persons, deadline, 0);
+                        };
+                      }
+                    } catch {
+                      // skip unreadable store
+                    }
+                  }
+                } catch {
+                  db.close();
+                  clearTimeout(timer);
+                  done();
+                }
+              };
+            } catch {
+              clearTimeout(timer);
+              done();
+            }
+          });
+        }
+      } catch {
+        // indexedDB.databases() unavailable or blocked
+      }
+    }
+
+    if (chats.length || Object.keys(persons).length) {
+      applyTapPayload({ chats, persons, hasFullSnapshot: chats.length >= 5 });
+      log('info', `Harvested ${chats.length} chats from VK Teams local cache`);
+    }
+  }
+
   async function init() {
     window.addEventListener('message', (event) => {
       if (event.source !== window || event.origin !== location.origin) return;
       if (event.data?.[TAP_CHANNEL] === 1) applyTapPayload(event.data);
     });
+    // Ask MAIN-world page-tap.js to replay any buddylist/histDlgState events captured before document_idle.
+    try { window.postMessage({ [TAP_READY]: 1 }, location.origin); } catch { /* ignore */ }
 
     try {
       const stored = await api.storage.local.get([ENABLED_KEY, THEME_KEY, MRU_KEY, INDEX_KEY]);
@@ -2259,6 +2420,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     } catch {
       // use defaults
     }
+
+    // Harvest VK Teams Web's own local IndexedDB/localStorage cache asynchronously on startup.
+    void harvestPageStorage();
 
     api.storage?.onChanged?.addListener((changes, area) => {
       if (area !== 'local') return;
