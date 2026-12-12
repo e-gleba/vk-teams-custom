@@ -33,6 +33,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   let styles = null;
   let toastTimer = 0;
   let toastEl = null;
+  let composerFocusTimer = 0;
 
   function log(level, msg) {
     if (store?.log) void store.log(level, 'switcher', msg);
@@ -394,6 +395,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   function focusComposer() {
+    if (modal) return false;
     const selectors = [
       '[contenteditable="true"][role="textbox"]',
       '[class*="input" i][contenteditable="true"]',
@@ -448,6 +450,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return false;
   }
 
+  function scheduleFocusComposer(delayMs = 60) {
+    clearTimeout(composerFocusTimer);
+    composerFocusTimer = setTimeout(() => {
+      composerFocusTimer = 0;
+      if (!modal) focusComposer();
+    }, delayMs);
+  }
+
   function navigateToChat(item) {
     if (!item) return false;
     const sidebar = scanSidebarChats();
@@ -462,7 +472,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
     if (targetEl && clickChatElement(targetEl)) {
       recordVisit(item);
-      setTimeout(focusComposer, 60);
+      scheduleFocusComposer(60);
       return true;
     }
 
@@ -472,7 +482,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         const nextHash = routeTemplate.template.replace('{sn}', encodeURIComponent(item.sn));
         location.hash = nextHash;
         recordVisit(item);
-        setTimeout(focusComposer, 120);
+        scheduleFocusComposer(120);
         return true;
       }
       if (routeTemplate?.kind === 'path') {
@@ -480,7 +490,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         history.pushState(null, '', nextPath);
         window.dispatchEvent(new PopStateEvent('popstate'));
         recordVisit(item);
-        setTimeout(focusComposer, 120);
+        scheduleFocusComposer(120);
         return true;
       }
       if (populateNativeSearch(item.sn || item.name)) {
@@ -696,6 +706,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         line-height: 1.4;
       }
       .search-input::placeholder { color: var(--muted); }
+      .dialog[data-mode="normal"] .search-input { caret-color: transparent; }
       .loading-dot {
         width: 8px;
         height: 8px;
@@ -956,7 +967,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const { host, previousFocus, abortController, onKeyDown } = modal;
     modal = null;
     abortController?.abort();
-    document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('keydown', onKeyDown, true);
     host.remove();
     if (restoreFocus && previousFocus?.isConnected) {
       try { previousFocus.focus(); } catch { /* ignore */ }
@@ -968,6 +979,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       closeModal({ restoreFocus: true });
       return;
     }
+    clearTimeout(composerFocusTimer);
+    composerFocusTimer = 0;
 
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const host = document.createElement('div');
@@ -1041,9 +1054,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       ['Top / bottom (Normal)', 'gg / G'],
       ['Half-page down / up', 'Ctrl+D / Ctrl+U'],
       ['Switch scope', 'Tab / h l'],
-      ['Insert ↔ Normal', 'Esc / i / /'],
+      ['Insert ↔ Normal', 'Esc / Ctrl+[ / i'],
       ['Jump to #1–9 (Normal)', '1–9'],
-      ['Next / prev unread', 'Alt+Shift+J / K'],
+      ['Next / prev unread', 'Alt+Shift+J/K or ↓/↑'],
       ['Previous chat', 'Alt+Shift+H'],
     ];
     for (const [label, keys] of keyHints) {
@@ -1120,8 +1133,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       statusHint.textContent = mode === 'normal'
         ? 'j/k move · gg/G ends · 1-9 jump · i search · ? keys · q close'
         : '^J/^K move · ↵ open · Tab scope · Esc normal';
-      if (mode === 'insert') input.focus();
-      else input.blur();
+      // Keep focus on the real <input> in BOTH modes (with hidden caret in NORMAL)
+      // so extensions like Vimium / Vimium-C see an active editable element and
+      // never hijack j/k/gg/G/o/r/u/? while the switcher is open.
+      input.focus({ preventScroll: true });
     }
 
     function setTab(nextTab) {
@@ -1432,13 +1447,32 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }, 220);
     }
 
+    input.addEventListener('beforeinput', (e) => {
+      if (mode === 'normal') e.preventDefault();
+    });
     input.addEventListener('input', () => {
+      if (mode === 'normal') return;
       selectedIndex = 0;
       renderList();
       scheduleRemoteSearch();
     });
-    input.addEventListener('focus', () => {
+    input.addEventListener('pointerdown', () => {
       if (mode !== 'insert') setMode('insert');
+    });
+    // If another extension (e.g. Vimium's Esc handler) explicitly blurs our input
+    // onto document.body (relatedTarget === null) while the modal is open, treat it
+    // as Esc and reclaim focus onto the input so Vimium stays dormant in NORMAL mode.
+    input.addEventListener('blur', (e) => {
+      if (!modal || document.visibilityState === 'hidden') return;
+      if (e.relatedTarget) return;
+      if (mode === 'insert' && input.value.trim()) {
+        setMode('normal');
+        queueMicrotask(() => {
+          if (modal) input.focus({ preventScroll: true });
+        });
+      } else {
+        closeModal({ restoreFocus: true });
+      }
     });
 
     function cycleTab(dir) {
@@ -1590,7 +1624,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }
     }
 
-    document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('keydown', onKeyDown, true);
     document.body.append(host);
     modal = { host, previousFocus, abortController: { abort: () => { clearTimeout(remoteTimer); remoteAbort?.abort(); } }, onKeyDown };
     setMode('insert');
@@ -1599,11 +1633,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   // Global non-conflicting shortcuts (layout-independent via e.code).
+  // Deliberately avoids all bare keys (used by Vimium / Vimium-C), browser tab/devtools
+  // shortcuts (Ctrl+T/W/L/R/Shift+K), and VK Teams formatting/call hotkeys (Ctrl+B/I/U/F/Shift+A).
   function onGlobalKeyDown(e) {
     if (!enabled || modal || e.isComposing || e.defaultPrevented) return;
     const code = e.code;
 
-    // Ctrl+K / Cmd+K -> Open Quick Switcher (not bound by VK Teams)
+    // Ctrl+K / Cmd+K -> Open Quick Switcher (Slack standard; unused by VK Teams & Vimium)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && code === 'KeyK') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1611,13 +1647,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       return;
     }
 
-    // Alt+Shift+J / K / H -> Unread navigation & previous chat (never conflicts with typing, browser, or VK Teams)
+    // Alt+Shift+J/K (Vim) & Alt+Shift+ArrowDown/Up (Slack) -> Unread navigation
+    // Alt+Shift+H -> Previous chat (Vim Ctrl+^ alternate buffer)
     if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
-      if (code === 'KeyJ') {
+      if (code === 'KeyJ' || code === 'ArrowDown') {
         e.preventDefault();
         e.stopImmediatePropagation();
         jumpUnread(1);
-      } else if (code === 'KeyK') {
+      } else if (code === 'KeyK' || code === 'ArrowUp') {
         e.preventDefault();
         e.stopImmediatePropagation();
         jumpUnread(-1);

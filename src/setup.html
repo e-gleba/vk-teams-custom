@@ -564,6 +564,19 @@
       transform: translateX(18px);
     }
 
+    .compat-note {
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--accent-soft);
+      color: var(--text);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .compat-note strong {
+      font-weight: 600;
+    }
+
     .keymap-row {
       display: flex;
       align-items: center;
@@ -1082,19 +1095,21 @@
           <div class="section-head">
             <h2 id="global-keys-heading">Global shortcuts (EN &amp; RU layouts)</h2>
           </div>
-          <p class="section-sub">Designed to avoid conflicts with browser tabs and VK Teams formatting or call hotkeys.</p>
+          <div class="compat-note">
+            <strong>Slack, Vimium &amp; VK Teams friendly:</strong> Mirrors Slack (<code>Ctrl+K</code> / <code>⌘K</code>, <code>Alt+Shift+↓/↑</code>) and Vim (<code>Alt+Shift+J/K/H</code>) with zero bare global keys, so <strong>Vimium / Vimium-C</strong> (<code>f</code>, <code>o</code>, <code>J/K</code>, <code>/</code>), VK Teams (<code>Ctrl+B/I/U/F</code>, <code>Ctrl+Shift+A</code>), and browser tabs/DevTools never conflict. Inside the switcher, focus stays on a real input even in <code>NORMAL</code> mode so Vimium stays paused while using <code>j/k/gg/G/1–9</code>.
+          </div>
           <div class="list">
             <div class="keymap-row">
-              <span class="keymap-label">Open Quick Switcher</span>
+              <span class="keymap-label">Open Quick Switcher (Slack)</span>
               <span class="kbd-group"><span class="kbd">Ctrl+K</span><span class="kbd">⌘K</span></span>
             </div>
             <div class="keymap-row">
-              <span class="keymap-label">Next unread chat</span>
-              <span class="kbd-group"><span class="kbd">Alt+Shift+J</span></span>
+              <span class="keymap-label">Next unread chat (Vim / Slack)</span>
+              <span class="kbd-group"><span class="kbd">Alt+Shift+J</span><span class="kbd">Alt+Shift+↓</span></span>
             </div>
             <div class="keymap-row">
-              <span class="keymap-label">Previous unread chat</span>
-              <span class="kbd-group"><span class="kbd">Alt+Shift+K</span></span>
+              <span class="keymap-label">Previous unread chat (Vim / Slack)</span>
+              <span class="kbd-group"><span class="kbd">Alt+Shift+K</span><span class="kbd">Alt+Shift+↑</span></span>
             </div>
             <div class="keymap-row">
               <span class="keymap-label">Switch to previous chat (Vim Ctrl+^)</span>
