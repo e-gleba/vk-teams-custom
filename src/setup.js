@@ -5,6 +5,7 @@
   const api = globalThis.browser ?? globalThis.chrome;
   const INSTANCES_KEY = 'vkTeamsInstances';
   const THEME_KEY = 'setupTheme';
+  const SWITCHER_KEY = 'quickSwitcherEnabled';
   const VK_TITLE_RE = /\b(?:vk\s*teams|vk\s*work\s*space|myteam)\b/i;
   const VK_HOST_RE = /(?:^|\.)(?:webim|vkteams|vk-teams|myteam)\.|myteam\.mail\.ru/i;
   const CHAT_HOST_RE = /(?:^|\.)(?:teams|im|chat|messenger)\./i;
@@ -34,6 +35,10 @@
       ['path', { d: 'M3.5 10a6.5 6.5 0 1 1 2.2 4.88L3.5 16l.7-2.6A6.47 6.47 0 0 1 3.5 10Z' }],
       ['path', { d: 'M7.5 9.25h5' }],
       ['path', { d: 'M7.5 11.75h3.2' }],
+    ],
+    shortcuts: [
+      ['rect', { x: '3', y: '5.5', width: '14', height: '9', rx: '2' }],
+      ['path', { d: 'M6 8.5h1M9.5 8.5h1M13 8.5h1M7 11.5h6' }],
     ],
     appearance: [
       ['path', { d: 'M10 3.25a6.75 6.75 0 1 0 0 13.5c1.15 0 1.75-.62 1.75-1.35 0-.42-.16-.78-.38-1.08-.22-.28-.37-.58-.37-.92 0-.65.53-1.15 1.2-1.15h1.15A3.4 3.4 0 0 0 16.75 8.8C16.75 5.65 13.7 3.25 10 3.25Z' }],
@@ -88,6 +93,7 @@
   }
 
   $('nav-icon-servers').append(createSvg(ICONS.servers));
+  $('nav-icon-shortcuts').append(createSvg(ICONS.shortcuts));
   $('nav-icon-appearance').append(createSvg(ICONS.appearance));
   $('nav-icon-advanced').append(createSvg(ICONS.advanced));
   $('nav-icon-about').append(createSvg(ICONS.about));
@@ -101,7 +107,7 @@
     $('about-version').textContent = `Version ${manifest.version}`;
   }
 
-  const VIEWS = ['servers', 'appearance', 'advanced', 'about'];
+  const VIEWS = ['servers', 'shortcuts', 'appearance', 'advanced', 'about'];
   let activeView = 'servers';
   let currentTabOrigin = null;
   let busy = false;
@@ -248,10 +254,11 @@
   }
 
   async function readStorage() {
-    const stored = await api.storage.local.get([INSTANCES_KEY, THEME_KEY]);
+    const stored = await api.storage.local.get([INSTANCES_KEY, THEME_KEY, SWITCHER_KEY]);
     return {
       instances: Array.isArray(stored?.[INSTANCES_KEY]) ? stored[INSTANCES_KEY] : [],
       theme: stored?.[THEME_KEY] || 'system',
+      switcherEnabled: stored?.[SWITCHER_KEY] !== false,
     };
   }
 
@@ -535,7 +542,7 @@
 
   async function refresh({ force = false } = {}) {
     const seq = ++renderSeq;
-    const [{ instances, theme }, tabs, activeTab] = await Promise.all([
+    const [{ instances, theme, switcherEnabled }, tabs, activeTab] = await Promise.all([
       readStorage(),
       queryTabs({}),
       resolveActiveTab(),
@@ -543,6 +550,7 @@
     if (seq !== renderSeq) return;
 
     if (!forcedTheme) applyTheme(theme);
+    $('switcher-toggle').checked = switcherEnabled;
 
     const permissions = await Promise.all(instances.map((item) => hasPermission(item.origin)));
     if (seq !== renderSeq) return;
@@ -715,10 +723,18 @@
     });
   }
 
+  $('switcher-toggle').addEventListener('change', async () => {
+    const next = $('switcher-toggle').checked;
+    await api.storage.local.set({ [SWITCHER_KEY]: next }).catch(() => {});
+  });
+
   api.storage?.onChanged?.addListener((changes, area) => {
     if (area !== 'local') return;
     if (Object.hasOwn(changes, THEME_KEY) && !forcedTheme) {
       applyTheme(changes[THEME_KEY].newValue || 'system');
+    }
+    if (Object.hasOwn(changes, SWITCHER_KEY)) {
+      $('switcher-toggle').checked = changes[SWITCHER_KEY].newValue !== false;
     }
     if (Object.hasOwn(changes, INSTANCES_KEY)) {
       void refresh();

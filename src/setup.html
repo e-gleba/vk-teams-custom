@@ -512,6 +512,98 @@
       background: #ffffff;
     }
 
+    /* VK Teams Switch & Keymap Rows (Shortcuts) */
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 11px 8px;
+      margin: 0 -8px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    .switch-row:hover {
+      background: var(--hover);
+    }
+
+    .switch-input {
+      appearance: none;
+      -webkit-appearance: none;
+      flex: none;
+      width: 42px;
+      height: 24px;
+      margin: 0;
+      border: 0;
+      border-radius: 999px;
+      background: var(--border);
+      position: relative;
+      cursor: pointer;
+      transition: background-color .15s;
+    }
+
+    .switch-input::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #ffffff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, .25);
+      transition: transform .15s;
+    }
+
+    .switch-input:checked {
+      background: var(--accent);
+    }
+
+    .switch-input:checked::after {
+      transform: translateX(18px);
+    }
+
+    .keymap-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 9px 8px;
+      margin: 0 -8px;
+      border-radius: 8px;
+    }
+
+    .keymap-row:hover {
+      background: var(--hover);
+    }
+
+    .keymap-label {
+      font-size: 13.5px;
+      color: var(--text);
+    }
+
+    .kbd-group {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      flex: none;
+    }
+
+    .kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-width: 22px;
+      height: 22px;
+      padding: 0 6px;
+      border-radius: 6px;
+      background: var(--field);
+      border: 1px solid var(--border);
+      color: var(--text);
+      font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+
     /* Form & Inputs */
     .form {
       display: grid;
@@ -890,6 +982,10 @@
           <span class="nav-label">Servers</span>
           <span id="nav-servers-badge" class="nav-badge" hidden>0</span>
         </button>
+        <button id="nav-shortcuts" class="nav-item" type="button" data-view="shortcuts">
+          <span id="nav-icon-shortcuts" class="nav-icon" aria-hidden="true"></span>
+          <span class="nav-label">Shortcuts</span>
+        </button>
         <button id="nav-appearance" class="nav-item" type="button" data-view="appearance">
           <span id="nav-icon-appearance" class="nav-icon" aria-hidden="true"></span>
           <span class="nav-label">Appearance</span>
@@ -962,6 +1058,83 @@
               <div id="other-tabs" class="list"></div>
             </div>
           </form>
+        </section>
+      </div>
+
+      <!-- Shortcuts view (Vim Quick Switcher & non-conflicting keymap) -->
+      <div id="view-shortcuts" class="pane" hidden>
+        <section class="section" aria-labelledby="switcher-heading">
+          <div class="section-head">
+            <h2 id="switcher-heading">Quick Switcher</h2>
+          </div>
+          <label class="switch-row">
+            <span class="radio-text">
+              <span class="radio-label">Vim Quick Switcher</span>
+              <span class="radio-desc">Jump to chats, unread dialogs, and directory people from the keyboard</span>
+            </span>
+            <input id="switcher-toggle" class="switch-input" type="checkbox" checked>
+          </label>
+        </section>
+
+        <div class="divider"></div>
+
+        <section class="section" aria-labelledby="global-keys-heading">
+          <div class="section-head">
+            <h2 id="global-keys-heading">Global shortcuts (EN &amp; RU layouts)</h2>
+          </div>
+          <p class="section-sub">Designed to avoid conflicts with browser tabs and VK Teams formatting or call hotkeys.</p>
+          <div class="list">
+            <div class="keymap-row">
+              <span class="keymap-label">Open Quick Switcher</span>
+              <span class="kbd-group"><span class="kbd">Ctrl+K</span><span class="kbd">⌘K</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Next unread chat</span>
+              <span class="kbd-group"><span class="kbd">Alt+Shift+J</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Previous unread chat</span>
+              <span class="kbd-group"><span class="kbd">Alt+Shift+K</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Switch to previous chat (Vim Ctrl+^)</span>
+              <span class="kbd-group"><span class="kbd">Alt+Shift+H</span></span>
+            </div>
+          </div>
+        </section>
+
+        <div class="divider"></div>
+
+        <section class="section" aria-labelledby="vim-keys-heading">
+          <div class="section-head">
+            <h2 id="vim-keys-heading">Inside Quick Switcher (Vim modes)</h2>
+          </div>
+          <div class="list">
+            <div class="keymap-row">
+              <span class="keymap-label">Move down / up (Insert &amp; Normal)</span>
+              <span class="kbd-group"><span class="kbd">Ctrl+J</span><span class="kbd">Ctrl+K</span><span class="kbd">j / k</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Jump top / bottom (Normal)</span>
+              <span class="kbd-group"><span class="kbd">gg</span><span class="kbd">G</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Half-page down / up</span>
+              <span class="kbd-group"><span class="kbd">Ctrl+D</span><span class="kbd">Ctrl+U</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Switch scope (All · Unread · People · Commands)</span>
+              <span class="kbd-group"><span class="kbd">Tab</span><span class="kbd">h / l</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Insert ↔ Normal mode</span>
+              <span class="kbd-group"><span class="kbd">Esc</span><span class="kbd">Ctrl+[</span><span class="kbd">i / /</span></span>
+            </div>
+            <div class="keymap-row">
+              <span class="keymap-label">Instant jump to result #1–9 (Normal)</span>
+              <span class="kbd-group"><span class="kbd">1–9</span></span>
+            </div>
+          </div>
         </section>
       </div>
 

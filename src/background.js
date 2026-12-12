@@ -13,7 +13,7 @@
   const LOG_KEY = 'debugLog';
   const DEBUG_KEY = 'debugLogging';
   const SCRIPT_ID = 'vk-teams-custom-content';
-  const CONTENT_SCRIPTS = ['reactions.js', 'emoji-data.js', 'emoji-browser.js', 'chat-picker.js', 'content.js'];
+  const CONTENT_SCRIPTS = ['reactions.js', 'rapi.js', 'emoji-data.js', 'emoji-browser.js', 'chat-picker.js', 'quick-switcher.js', 'content.js'];
   const BUNDLED_UNICODE_VERSION = 18;
   const TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const LOG_LIMIT = 80;
@@ -316,7 +316,7 @@
       const data = await res.json().catch(() => null);
       const code = data?.status?.code;
       return {
-        ok: res.ok && String(code) === '20000',
+        ok: res.ok && (String(code) === '20000' || String(code) === '20001'),
         resOk: res.ok,
         httpStatus: res.status,
         code: code ?? null,
@@ -380,7 +380,7 @@
   api.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (!message || typeof message.type !== 'string') return false;
     const { type } = message;
-    if (!type.startsWith('emoji:') && !type.startsWith('instances:') && type !== 'rapi:proxy') return false;
+    if (!type.startsWith('emoji:') && !type.startsWith('instances:') && type !== 'rapi:proxy' && type !== 'setup:open') return false;
     (async () => {
       if (type === 'emoji:status') {
         const cache = await readCache().catch(() => null);
@@ -397,6 +397,19 @@
       }
       if (type === 'rapi:proxy') {
         return proxyRapi(message);
+      }
+      if (type === 'setup:open') {
+        const setupUrl = api.runtime.getURL('setup.html');
+        const open = api.tabs?.query ? await api.tabs.query({ url: `${setupUrl}*` }).catch(() => []) : [];
+        if (open[0]?.id != null && api.tabs?.update) {
+          await api.tabs.update(open[0].id, { active: true });
+          if (open[0].windowId != null && api.windows?.update) {
+            await api.windows.update(open[0].windowId, { focused: true }).catch(() => {});
+          }
+        } else if (api.tabs?.create) {
+          await api.tabs.create({ url: setupUrl, active: true });
+        }
+        return { ok: true };
       }
       return { ok: false, error: 'Unknown action' };
     })().then(sendResponse, (err) => sendResponse({ ok: false, error: err?.message || 'Internal error' }));

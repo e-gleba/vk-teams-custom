@@ -5,122 +5,18 @@
   if (globalThis.__VK_TEAMS_CUSTOM_LOADED) return;
   globalThis.__VK_TEAMS_CUSTOM_LOADED = true;
 
-  const api = globalThis.browser ?? globalThis.chrome;
   const store = globalThis.VK_TEAMS_REACTIONS;
+  const rapi = globalThis.VK_TEAMS_RAPI;
   const picker = globalThis.VK_TEAMS_CHAT_PICKER;
   const NATIVE_SLOTS = store?.NATIVE_SLOTS ?? 6;
 
-  const INSTANCES_KEY = 'vkTeamsInstances';
   const MESSAGE_SELECTOR = '.imMessage, .im-message';
   const MENU_SELECTOR = '.im-quick-menu-block';
   const ACTIVE_REACTION_RE = /(?:my|mine|own|active|selected|checked|self|pressed|reacted|voted)/i;
-  const RAPI_RESOURCE_RE = /^(https?:\/\/[^/]+)\/api\/v(\d+)\/rapi\//;
   const stripVariation = (text) => text.replace(/\uFE0F/g, '');
 
   // Maps "chatId:messageId" -> { emoji, norm }
   const myReactions = new Map();
-  let aimsid = null;
-  let instanceConfig = null;
-  let detectedApiUrl = '';
-  let detectedApiVersion = '';
-
-  function deriveDefaultApiOrigin(webOrigin) {
-    try {
-      const { protocol, hostname } = new URL(webOrigin);
-      if (hostname.startsWith('webim.')) return `${protocol}//u.${hostname.slice('webim.'.length)}`;
-      if (hostname === 'myteam.mail.ru') return 'https://u.icq.net';
-      return webOrigin;
-    } catch {
-      return webOrigin;
-    }
-  }
-
-  function resolveRapi() {
-    const url = (instanceConfig?.apiUrl || detectedApiUrl || instanceConfig?.detectedApiUrl || deriveDefaultApiOrigin(location.origin)).replace(/\/+$/, '');
-    const version = instanceConfig?.apiVersion || detectedApiVersion || instanceConfig?.detectedApiVersion || '125';
-    return { url, version };
-  }
-
-  async function persistDetectedRapi(url, version) {
-    if (!url || (url === detectedApiUrl && version === detectedApiVersion)) return;
-    detectedApiUrl = url;
-    detectedApiVersion = version;
-    void store.log('info', 'rapi', `Detected API ${url} (v${version})`);
-    try {
-      const stored = await api.storage.local.get(INSTANCES_KEY);
-      const list = Array.isArray(stored?.[INSTANCES_KEY]) ? stored[INSTANCES_KEY] : [];
-      const idx = list.findIndex((item) => item?.origin === location.origin);
-      if (idx >= 0 && (list[idx].detectedApiUrl !== url || list[idx].detectedApiVersion !== version)) {
-        list[idx] = { ...list[idx], detectedApiUrl: url, detectedApiVersion: version };
-        instanceConfig = list[idx];
-        await api.storage.local.set({ [INSTANCES_KEY]: list });
-      }
-    } catch {
-      // ignore storage update errors
-    }
-  }
-
-  function inspectResourceUrl(name) {
-    const m = typeof name === 'string' && name.match(RAPI_RESOURCE_RE);
-    if (m) void persistDetectedRapi(m[1], m[2]);
-  }
-
-  function scanResources() {
-    try {
-      for (const entry of performance.getEntriesByType('resource')) inspectResourceUrl(entry.name);
-      if (typeof PerformanceObserver === 'function') {
-        new PerformanceObserver((list) => {
-          for (const entry of list.getEntries()) inspectResourceUrl(entry.name);
-        }).observe({ type: 'resource', buffered: true });
-      }
-    } catch {
-      // PerformanceObserver may not support buffered resource entries in older engines
-    }
-  }
-
-  async function loadInstanceConfig() {
-    try {
-      const stored = await api.storage.local.get(INSTANCES_KEY);
-      const list = Array.isArray(stored?.[INSTANCES_KEY]) ? stored[INSTANCES_KEY] : [];
-      instanceConfig = list.find((item) => item?.origin === location.origin) ?? null;
-    } catch {
-      instanceConfig = null;
-    }
-  }
-
-  api.storage?.onChanged?.addListener((changes, area) => {
-    if (area === 'local' && Object.hasOwn(changes, INSTANCES_KEY)) {
-      const list = Array.isArray(changes[INSTANCES_KEY].newValue) ? changes[INSTANCES_KEY].newValue : [];
-      instanceConfig = list.find((item) => item?.origin === location.origin) ?? null;
-    }
-  });
-
-  void loadInstanceConfig();
-  scanResources();
-
-  function getAimsid() {
-    for (const cookie of document.cookie.split(';')) {
-      const idx = cookie.indexOf('=');
-      if (idx < 0) continue;
-      const name = cookie.slice(0, idx).trim();
-      if (name === 'aimsid') return decodeURIComponent(cookie.slice(idx + 1).trim());
-    }
-    const pattern = /\d{3}\.\d+\.\d+:[a-zA-Z0-9.@_-]+/;
-    for (const box of [localStorage, sessionStorage]) {
-      try {
-        for (let i = 0; i < box.length; i++) {
-          const key = box.key(i);
-          const value = box.getItem(key);
-          if (typeof value !== 'string') continue;
-          const match = value.match(pattern);
-          if (match) return match[0];
-        }
-      } catch {
-        // storage may be inaccessible — ignore
-      }
-    }
-    return null;
-  }
 
   function rememberReaction(key, emoji) {
     if (myReactions.size >= 500) myReactions.delete(myReactions.keys().next().value);
@@ -309,22 +205,6 @@
     return null;
   }
 
-  function sendProxyMessage(msg) {
-    return new Promise((resolve) => {
-      try {
-        const res = api.runtime.sendMessage(msg, (reply) => {
-          if (api.runtime.lastError) resolve({ ok: false, error: api.runtime.lastError.message });
-          else resolve(reply ?? { ok: false, error: 'No response' });
-        });
-        if (res && typeof res.then === 'function') {
-          res.then((reply) => resolve(reply ?? { ok: false }), (err) => resolve({ ok: false, error: err?.message }));
-        }
-      } catch (err) {
-        resolve({ ok: false, error: err?.message });
-      }
-    });
-  }
-
   function extractMyReaction(node, depth = 0) {
     if (!node || depth > 5) return null;
     if (Array.isArray(node)) {
@@ -351,63 +231,11 @@
   }
 
   async function rapiCall(method, rawMsgField, extraParams, { signal } = {}) {
-    const { url: baseUrl, version } = resolveRapi();
-    const endpoint = `${baseUrl}/api/v${version}/rapi/${method}`;
-    // Keep numeric message IDs as raw JSON text to avoid rounding 64-bit IDs.
-    const envelope = JSON.stringify({ reqId: crypto.randomUUID(), aimsid });
-    const params = JSON.stringify(extraParams);
-    const body = `${envelope.slice(0, -1)},"params":{${rawMsgField},${params.slice(1)}}`;
-    void store.log('info', 'rapi', `${method} req ${rawMsgField} ${params.slice(0, 300)}`);
-    const started = Date.now();
-    const reqSignal = signal && typeof AbortSignal.any === 'function'
-      ? AbortSignal.any([signal, AbortSignal.timeout(12000)])
-      : (signal ?? AbortSignal.timeout(12000));
-    try {
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'text/plain' },
-        signal: reqSignal,
-        body,
-      });
-      const data = await res.json().catch(() => null);
-      const code = data?.status?.code;
-      const statusMessage = typeof data?.status?.message === 'string' ? data.status.message : '';
-      const ok = res.ok && String(code) === '20000';
-      if (res.status === 401 || String(code) === '40100' || String(code) === '40300') aimsid = null;
-      const ms = Date.now() - started;
-      void store.log(ok ? 'ok' : 'err', 'rapi', `${method} -> HTTP ${res.status} code=${code ?? 'none'}${statusMessage ? ` msg="${statusMessage.slice(0, 120)}"` : ''} results=${summarizeResults(data?.results)} (${ms}ms) [${baseUrl}]`);
-      return { ok, resOk: res.ok, httpStatus: res.status, code: code ?? null, message: statusMessage || null, results: data?.results ?? null };
-    } catch (directError) {
-      if (signal?.aborted || directError?.name === 'AbortError') throw directError;
-      if (directError?.name === 'TimeoutError') {
-        void store.log('err', 'rapi', `${method} timed out [${baseUrl}]`);
-        throw directError;
-      }
-      // Fallback through background worker in case page CSP blocks cross-origin RAPI fetch.
-      const proxied = await sendProxyMessage({ type: 'rapi:proxy', url: endpoint, body });
-      if (signal?.aborted) return { ok: false, resOk: false, httpStatus: 0, code: null, message: null, results: null };
-      const ms = Date.now() - started;
-      if (proxied?.timeout) {
-        const err = new Error('Timeout');
-        err.name = 'TimeoutError';
-        void store.log('err', 'rapi', `${method} proxy timed out [${baseUrl}]`);
-        throw err;
-      }
-      if (proxied && (proxied.httpStatus || proxied.code !== undefined)) {
-        if (proxied.httpStatus === 401 || String(proxied.code) === '40100' || String(proxied.code) === '40300') aimsid = null;
-        void store.log(proxied.ok ? 'ok' : 'err', 'rapi', `${method} (proxy) -> HTTP ${proxied.httpStatus} code=${proxied.code ?? 'none'}${proxied.message ? ` msg="${String(proxied.message).slice(0, 120)}"` : ''} results=${summarizeResults(proxied.results)} (${ms}ms) [${baseUrl}]`);
-        return proxied;
-      }
-      void store.log('err', 'rapi', `${method} failed: ${directError?.message || proxied?.error || 'network error'} [${baseUrl}]`);
-      throw directError;
-    }
+    return rapi.call(method, extraParams, { rawFields: rawMsgField, signal, summarize: summarizeResults });
   }
 
   async function fetchMyReaction(messageId, chatId, signal) {
-    if (!aimsid) {
-      aimsid = getAimsid();
-      if (!aimsid) return { known: false, emoji: null };
-    }
+    if (!rapi.getAimsid()) return { known: false, emoji: null };
     try {
       let res = await rapiCall('reaction/get', `"msgIds":[${messageId}]`, { chatId }, { signal });
       if (!res.ok && String(res.code) === '40000' && !signal?.aborted) {
@@ -432,10 +260,7 @@
   }
 
   async function fetchReactionState(messageId, chatId, signal) {
-    if (!aimsid) {
-      aimsid = getAimsid();
-      if (!aimsid) return { known: false, emoji: null, palette: null };
-    }
+    if (!rapi.getAimsid()) return { known: false, emoji: null, palette: null };
     try {
       let res = await rapiCall('reaction/get', `"msgIds":[${messageId}]`, { chatId }, { signal });
       if (!res.ok && String(res.code) === '40000' && !signal?.aborted) {
@@ -515,12 +340,9 @@
       message.getAttribute('data-parent-chat-sn') !== chatId) {
       return 'The message changed. Reopen its reaction picker and try again.';
     }
-    if (!aimsid) {
-      aimsid = getAimsid();
-      if (!aimsid) {
-        void store.log('err', 'rapi', 'Session aimsid not found in cookies or storage.');
-        return 'Your VK Teams session could not be found. Sign in again and retry.';
-      }
+    if (!rapi.getAimsid()) {
+      void store.log('err', 'rapi', 'Session aimsid not found in cookies or storage.');
+      return 'Your VK Teams session could not be found. Sign in again and retry.';
     }
     if (typeof reaction !== 'string' || !reaction) return 'Choose an emoji from the catalog.';
     // Payload is the full catalog ordered preset-first; preset is its head.
