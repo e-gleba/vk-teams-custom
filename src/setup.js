@@ -1,9 +1,10 @@
-// Adaptive VK Teams setup page & toolbar popup.
+// Adaptive VK Teams settings page & toolbar popup.
 (() => {
   'use strict';
 
   const api = globalThis.browser ?? globalThis.chrome;
   const INSTANCES_KEY = 'vkTeamsInstances';
+  const THEME_KEY = 'setupTheme';
   const VK_TITLE_RE = /\b(?:vk\s*teams|vk\s*work\s*space|myteam)\b/i;
   const VK_HOST_RE = /(?:^|\.)(?:webim|vkteams|vk-teams|myteam)\.|myteam\.mail\.ru/i;
   const CHAT_HOST_RE = /(?:^|\.)(?:teams|im|chat|messenger)\./i;
@@ -11,7 +12,7 @@
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const $ = (id) => document.getElementById(id);
 
-  function createSvg(shapes, { viewBox = '0 0 20 20', strokeWidth = '1.75' } = {}) {
+  function createSvg(shapes, { viewBox = '0 0 20 20', strokeWidth = '1.65' } = {}) {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('viewBox', viewBox);
@@ -29,19 +30,41 @@
   }
 
   const ICONS = {
+    servers: [
+      ['path', { d: 'M3.5 10a6.5 6.5 0 1 1 2.2 4.88L3.5 16l.7-2.6A6.47 6.47 0 0 1 3.5 10Z' }],
+      ['path', { d: 'M7.5 9.25h5' }],
+      ['path', { d: 'M7.5 11.75h3.2' }],
+    ],
+    appearance: [
+      ['path', { d: 'M10 3.25a6.75 6.75 0 1 0 0 13.5c1.15 0 1.75-.62 1.75-1.35 0-.42-.16-.78-.38-1.08-.22-.28-.37-.58-.37-.92 0-.65.53-1.15 1.2-1.15h1.15A3.4 3.4 0 0 0 16.75 8.8C16.75 5.65 13.7 3.25 10 3.25Z' }],
+      ['circle', { cx: '7.2', cy: '9.5', r: '.8', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '9.4', cy: '6.8', r: '.8', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '12.6', cy: '7.3', r: '.8', fill: 'currentColor', stroke: 'none' }],
+    ],
+    advanced: [
+      ['path', { d: 'M4 6.5h12' }],
+      ['path', { d: 'M4 13.5h12' }],
+      ['circle', { cx: '7.5', cy: '6.5', r: '1.8', fill: 'var(--bg)' }],
+      ['circle', { cx: '12.5', cy: '13.5', r: '1.8', fill: 'var(--bg)' }],
+    ],
+    about: [
+      ['circle', { cx: '10', cy: '10', r: '7' }],
+      ['path', { d: 'M10 9.4v3.8' }],
+      ['circle', { cx: '10', cy: '6.7', r: '.75', fill: 'currentColor', stroke: 'none' }],
+    ],
     expand: [
       ['path', { d: 'M11.5 3.5h5v5' }],
       ['path', { d: 'M16.5 3.5 9.5 10.5' }],
       ['path', { d: 'M14 11.5v3.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 3 15V7A1.5 1.5 0 0 1 4.5 5.5H8' }],
     ],
     check: [
-      ['circle', { cx: '10', cy: '10', r: '7.5' }],
+      ['circle', { cx: '10', cy: '10', r: '7.25' }],
       ['path', { d: 'M6.8 10.2 9 12.4l4.4-4.6' }],
     ],
     globe: [
-      ['circle', { cx: '10', cy: '10', r: '7.25' }],
-      ['path', { d: 'M2.75 10h14.5' }],
-      ['path', { d: 'M10 2.75a10.5 10.5 0 0 1 0 14.5 10.5 10.5 0 0 1 0-14.5z' }],
+      ['circle', { cx: '10', cy: '10', r: '7' }],
+      ['path', { d: 'M3 10h14' }],
+      ['path', { d: 'M10 3a10 10 0 0 1 0 14 10 10 0 0 1 0-14Z' }],
     ],
     open: [
       ['path', { d: 'M11 4h5v5' }],
@@ -60,28 +83,70 @@
   const params = new URLSearchParams(location.search);
   const isPopup = params.get('popup') === '1';
   const forcedTheme = params.get('theme');
-  if (forcedTheme === 'dark' || forcedTheme === 'light') {
-    document.documentElement.dataset.theme = forcedTheme;
-  }
   if (isPopup) {
     document.body.setAttribute('data-popup', '');
-    $('open-tab').hidden = false;
   }
 
+  $('nav-icon-servers').append(createSvg(ICONS.servers));
+  $('nav-icon-appearance').append(createSvg(ICONS.appearance));
+  $('nav-icon-advanced').append(createSvg(ICONS.advanced));
+  $('nav-icon-about').append(createSvg(ICONS.about));
   $('open-tab').append(createSvg(ICONS.expand));
   $('active-banner-icon').append(createSvg(ICONS.check));
   $('toggle-tabs').append(createSvg(ICONS.chevron));
-  $('toggle-advanced').append(createSvg(ICONS.chevron));
 
   const manifest = api.runtime?.getManifest?.();
-  if (manifest?.version) $('version').textContent = `v${manifest.version}`;
+  if (manifest?.version) {
+    $('sidebar-version').textContent = `v${manifest.version}`;
+    $('about-version').textContent = `Version ${manifest.version}`;
+  }
 
+  const VIEWS = ['servers', 'appearance', 'advanced', 'about'];
+  let activeView = 'servers';
   let currentTabOrigin = null;
   let busy = false;
   let renderSeq = 0;
   let lastInstancesSig = '';
   let lastSuggestedSig = '';
   let lastOthersSig = '';
+
+  function applyTheme(theme) {
+    const mode = theme === 'dark' || theme === 'light' ? theme : 'system';
+    if (mode === 'system') delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = mode;
+    for (const input of document.querySelectorAll('input[name="theme"]')) {
+      input.checked = input.value === mode;
+    }
+  }
+
+  if (forcedTheme === 'dark' || forcedTheme === 'light' || forcedTheme === 'system') {
+    applyTheme(forcedTheme);
+  }
+
+  function setView(view) {
+    if (isPopup) view = 'servers';
+    if (!VIEWS.includes(view)) view = 'servers';
+    activeView = view;
+    showNotice();
+    for (const name of VIEWS) {
+      const pane = $(`view-${name}`);
+      const btn = $(`nav-${name}`);
+      const current = name === view;
+      if (pane) pane.hidden = !current;
+      if (btn) {
+        if (current) btn.setAttribute('aria-current', 'page');
+        else btn.removeAttribute('aria-current');
+      }
+    }
+  }
+
+  if (!isPopup) {
+    const initialView = params.get('view');
+    if (initialView && VIEWS.includes(initialView)) setView(initialView);
+    for (const btn of document.querySelectorAll('.nav-item[data-view]')) {
+      btn.addEventListener('click', () => setView(btn.dataset.view));
+    }
+  }
 
   function sendMessage(msg) {
     return new Promise((resolve) => {
@@ -182,6 +247,14 @@
     return 1;
   }
 
+  async function readStorage() {
+    const stored = await api.storage.local.get([INSTANCES_KEY, THEME_KEY]);
+    return {
+      instances: Array.isArray(stored?.[INSTANCES_KEY]) ? stored[INSTANCES_KEY] : [],
+      theme: stored?.[THEME_KEY] || 'system',
+    };
+  }
+
   async function readInstances() {
     const stored = await api.storage.local.get(INSTANCES_KEY);
     return Array.isArray(stored?.[INSTANCES_KEY]) ? stored[INSTANCES_KEY] : [];
@@ -199,11 +272,9 @@
     }
   }
 
-  function setDrawerOpen(buttonId, drawerId, open) {
-    const btn = $(buttonId);
-    const drawer = $(drawerId);
-    btn.setAttribute('aria-expanded', String(open));
-    drawer.hidden = !open;
+  function setTabsDrawerOpen(open) {
+    $('toggle-tabs').setAttribute('aria-expanded', String(open));
+    $('other-tabs-drawer').hidden = !open;
   }
 
   function createAvatar(favIconUrl) {
@@ -254,8 +325,10 @@
     if (busy) return false;
     busy = true;
     const connectBtn = $('connect');
+    const advBtn = $('adv-connect');
     const prevLabel = triggerBtn ? triggerBtn.textContent : '';
     connectBtn.disabled = true;
+    if (advBtn) advBtn.disabled = true;
     if (triggerBtn) {
       triggerBtn.disabled = true;
       triggerBtn.textContent = 'Connecting…';
@@ -293,6 +366,7 @@
     } finally {
       busy = false;
       connectBtn.disabled = false;
+      if (advBtn) advBtn.disabled = false;
       if (triggerBtn && triggerBtn.isConnected) {
         triggerBtn.disabled = false;
         triggerBtn.textContent = prevLabel;
@@ -325,13 +399,9 @@
     const info = document.createElement('div');
     info.className = 'row-info';
 
-    const titleRow = document.createElement('div');
-    titleRow.className = 'row-title';
-
     const host = document.createElement('span');
     host.className = 'host';
     host.textContent = formatHost(candidate.origin);
-    titleRow.append(host);
 
     const meta = document.createElement('span');
     meta.className = 'meta';
@@ -345,7 +415,7 @@
     } else {
       meta.textContent = subtitle || candidate.origin;
     }
-    info.append(titleRow, meta);
+    info.append(host, meta);
 
     const actions = document.createElement('div');
     actions.className = 'row-actions';
@@ -368,13 +438,9 @@
     const info = document.createElement('div');
     info.className = 'row-info';
 
-    const titleRow = document.createElement('div');
-    titleRow.className = 'row-title';
-
     const host = document.createElement('span');
     host.className = 'host';
     host.textContent = formatHost(item.origin);
-    titleRow.append(host);
 
     const meta = document.createElement('span');
     meta.className = 'meta';
@@ -386,7 +452,7 @@
     statusText.textContent = `${granted ? 'Active' : 'Access needed'}${customLabel}`;
     meta.append(dot, statusText);
 
-    info.append(titleRow, meta);
+    info.append(host, meta);
 
     const actions = document.createElement('div');
     actions.className = 'row-actions';
@@ -432,6 +498,32 @@
     return row;
   }
 
+  function renderEndpointRow(item) {
+    const row = document.createElement('div');
+    row.className = 'row-item';
+
+    const info = document.createElement('div');
+    info.className = 'row-info';
+
+    const host = document.createElement('span');
+    host.className = 'host';
+    host.textContent = formatHost(item.origin);
+
+    const meta = document.createElement('span');
+    meta.className = 'meta';
+    const apiOrigin = item.apiUrl || item.detectedApiUrl;
+    const ver = item.apiVersion || item.detectedApiVersion;
+    if (apiOrigin) {
+      const mode = item.apiUrl ? 'custom' : 'auto';
+      meta.textContent = `${formatHost(apiOrigin)}${ver ? ` · v${ver}` : ''} (${mode})`;
+    } else {
+      meta.textContent = `Auto-detect (default ${formatHost(deriveDefaultApiOrigin(item.origin))})`;
+    }
+    info.append(host, meta);
+    row.append(createAvatar(''), info);
+    return row;
+  }
+
   async function resolveActiveTab() {
     if (!isPopup) return null;
     for (const query of [{ active: true, currentWindow: true }, { active: true, lastFocusedWindow: true }]) {
@@ -443,12 +535,14 @@
 
   async function refresh({ force = false } = {}) {
     const seq = ++renderSeq;
-    const [instances, tabs, activeTab] = await Promise.all([
-      readInstances(),
+    const [{ instances, theme }, tabs, activeTab] = await Promise.all([
+      readStorage(),
       queryTabs({}),
       resolveActiveTab(),
     ]);
     if (seq !== renderSeq) return;
+
+    if (!forcedTheme) applyTheme(theme);
 
     const permissions = await Promise.all(instances.map((item) => hasPermission(item.origin)));
     if (seq !== renderSeq) return;
@@ -465,7 +559,6 @@
     const fromParam = originFromTabUrl(params.get('from'));
     currentTabOrigin = originFromTabUrl(activeTab?.url || activeTab?.pendingUrl) || fromParam;
 
-    // Active tab status banner
     const banner = $('active-banner');
     if (currentTabOrigin && connected.has(currentTabOrigin)) {
       banner.hidden = false;
@@ -474,14 +567,17 @@
       banner.hidden = true;
     }
 
-    // Connected servers card (adaptive layout switches to 2 columns on desktop when >= 1 server)
     const hasServers = instances.length > 0;
-    $('page').dataset.hasServers = String(hasServers);
-    $('connected-col').hidden = !hasServers;
-    $('count-badge').textContent = String(instances.length);
+    const navBadge = $('nav-servers-badge');
+    navBadge.hidden = !hasServers;
+    navBadge.textContent = String(instances.length);
+
+    $('connected-section').hidden = !hasServers;
+    $('sep-connected').hidden = !hasServers;
+    $('adv-empty').hidden = hasServers;
 
     const instancesSig = instances.map((item, i) => (
-      `${item.origin}|${permissions[i] ? 1 : 0}|${item.apiUrl || ''}|${item.apiVersion || ''}|${faviconByOrigin.get(item.origin) || ''}`
+      `${item.origin}|${permissions[i] ? 1 : 0}|${item.apiUrl || ''}|${item.apiVersion || ''}|${item.detectedApiUrl || ''}|${item.detectedApiVersion || ''}|${faviconByOrigin.get(item.origin) || ''}`
     )).join('\n');
 
     if (force || instancesSig !== lastInstancesSig) {
@@ -489,9 +585,10 @@
       $('instances').replaceChildren(
         ...instances.map((item, i) => renderInstanceRow(item, permissions[i], faviconByOrigin.get(item.origin) || '')),
       );
+      $('adv-endpoints').replaceChildren(...instances.map(renderEndpointRow));
     }
 
-    // Open-tab candidates (deduped by origin, scored for VK Teams relevance)
+    // Open-tab candidates
     const byOrigin = new Map();
     if (currentTabOrigin && !connected.has(currentTabOrigin)) {
       const title = activeTab?.title || '';
@@ -527,8 +624,8 @@
     const suggested = candidates.filter((c) => c.score >= 2);
     const others = candidates.filter((c) => c.score < 2).slice(0, 10);
 
-    $('detected-card').hidden = suggested.length === 0;
-    $('detected-badge').textContent = String(suggested.length);
+    $('detected-section').hidden = suggested.length === 0;
+    $('sep-detected').hidden = suggested.length === 0;
     const suggestedSig = suggested.map((c) => `${c.origin}|${c.title}|${c.score}|${c.isCurrent ? 1 : 0}|${c.favIconUrl}`).join('\n');
     if (force || suggestedSig !== lastSuggestedSig) {
       lastSuggestedSig = suggestedSig;
@@ -538,7 +635,7 @@
     const toggleTabsBtn = $('toggle-tabs');
     if (others.length) {
       toggleTabsBtn.hidden = false;
-      $('toggle-tabs-label').textContent = `Open tabs (${others.length})`;
+      $('toggle-tabs-label').textContent = `Pick from open tabs (${others.length})`;
       const othersSig = others.map((c) => `${c.origin}|${c.title}|${c.isCurrent ? 1 : 0}|${c.favIconUrl}`).join('\n');
       if (force || othersSig !== lastOthersSig) {
         lastOthersSig = othersSig;
@@ -546,7 +643,7 @@
       }
     } else {
       toggleTabsBtn.hidden = true;
-      setDrawerOpen('toggle-tabs', 'other-tabs-drawer', false);
+      setTabsDrawerOpen(false);
       if (lastOthersSig) {
         lastOthersSig = '';
         $('other-tabs').replaceChildren();
@@ -563,14 +660,7 @@
   });
 
   $('toggle-tabs').addEventListener('click', () => {
-    const next = $('other-tabs-drawer').hidden;
-    setDrawerOpen('toggle-tabs', 'other-tabs-drawer', next);
-  });
-
-  $('toggle-advanced').addEventListener('click', () => {
-    const next = $('advanced-drawer').hidden;
-    setDrawerOpen('toggle-advanced', 'advanced-drawer', next);
-    if (next) $('api-url').focus();
+    setTabsDrawerOpen($('other-tabs-drawer').hidden);
   });
 
   $('add-form').addEventListener('submit', async (event) => {
@@ -582,33 +672,55 @@
       $('web-url').focus();
       return;
     }
-    const rawApi = $('api-url').value.trim();
+    const ok = await connectServer(origin);
+    if (ok) $('web-url').value = '';
+  });
+
+  $('adv-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    showNotice();
+    const origin = normalizeOrigin($('adv-web-url').value);
+    if (!origin) {
+      showNotice('Enter a valid VK Teams web address, e.g. webim.company.com', 'error');
+      $('adv-web-url').focus();
+      return;
+    }
+    const rawApi = $('adv-api-url').value.trim();
     const apiUrl = rawApi ? normalizeOrigin(rawApi) : '';
     if (rawApi && !apiUrl) {
-      setDrawerOpen('toggle-advanced', 'advanced-drawer', true);
-      showNotice('Enter a valid API URL or leave it blank.', 'error');
-      $('api-url').focus();
+      showNotice('Enter a valid API URL or leave it blank for auto-detection.', 'error');
+      $('adv-api-url').focus();
       return;
     }
-    const rawVer = $('api-version').value.trim();
+    const rawVer = $('adv-api-version').value.trim();
     if (rawVer && !/^\d+$/.test(rawVer)) {
-      setDrawerOpen('toggle-advanced', 'advanced-drawer', true);
       showNotice('API version must be a number (e.g. 125) or blank.', 'error');
-      $('api-version').focus();
+      $('adv-api-version').focus();
       return;
     }
-
-    const ok = await connectServer(origin, { apiUrl, apiVersion: rawVer });
+    const ok = await connectServer(origin, { apiUrl, apiVersion: rawVer, triggerBtn: $('adv-connect') });
     if (ok) {
-      $('web-url').value = '';
-      $('api-url').value = '';
-      $('api-version').value = '';
-      setDrawerOpen('toggle-advanced', 'advanced-drawer', false);
+      $('adv-web-url').value = '';
+      $('adv-api-url').value = '';
+      $('adv-api-version').value = '';
     }
   });
 
+  for (const radio of document.querySelectorAll('input[name="theme"]')) {
+    radio.addEventListener('change', async () => {
+      if (!radio.checked) return;
+      const next = radio.value;
+      applyTheme(next);
+      await api.storage.local.set({ [THEME_KEY]: next }).catch(() => {});
+    });
+  }
+
   api.storage?.onChanged?.addListener((changes, area) => {
-    if (area === 'local' && Object.hasOwn(changes, INSTANCES_KEY)) {
+    if (area !== 'local') return;
+    if (Object.hasOwn(changes, THEME_KEY) && !forcedTheme) {
+      applyTheme(changes[THEME_KEY].newValue || 'system');
+    }
+    if (Object.hasOwn(changes, INSTANCES_KEY)) {
       void refresh();
     }
   });

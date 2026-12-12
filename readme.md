@@ -63,9 +63,9 @@ This generates ready-to-load browser folders in `dist/chromium/` and `dist/firef
 
 On first install (or whenever no servers are configured), the **Setup** page opens automatically and the toolbar icon displays a `!` badge until a server is connected (and a `+` badge whenever an unconnected VK Teams tab is open):
 
-1. **Detected VK Teams:** Open VK Teams / VK Workspace tabs appear at the top — click **Enable** for 1-click setup, or expand **Open tabs** inside **Add server** for custom-branded corporate servers.
+1. **Detected VK Teams:** Open VK Teams / VK Workspace tabs appear at the top — click **Enable** for 1-click setup, or expand **Pick from open tabs** inside **Add server** for custom-branded corporate servers.
 2. **Manual URL:** Or paste any VK Teams web address (for example `webim.company.com` or `myteam.mail.ru`) and click **Connect**.
-3. Approve access for that site only (no broad all-sites permissions). The extension activates immediately on open VK Teams tabs and auto-detects the API endpoint and version from live traffic (optional override under **Custom API**).
+3. Approve access for that site only (no broad all-sites permissions). The extension activates immediately on open VK Teams tabs and auto-detects the API endpoint and version from live traffic (optional override under **Advanced**).
 
 You can also open the extension menu anytime from your browser toolbar to check status, switch to or remove servers, or add a new one:
 
