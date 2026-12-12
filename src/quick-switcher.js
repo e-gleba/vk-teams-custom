@@ -1,5 +1,5 @@
 // Vim-like Quick Switcher (Ctrl+K / Cmd+K) for VK Teams / VK Workspace web.
-// Isolated Shadow DOM UI, layout-independent Vim keybindings (e.code), zero conflict with VK Teams shortcuts.
+// Isolated Shadow DOM UI, Vimium/Slack/VK Teams conflict-free shortcuts (e.code), zero innerHTML.
 globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   'use strict';
 
@@ -16,6 +16,26 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   const CHAT_SN_ATTRS = ['data-sn', 'data-chat-sn', 'data-dialog-id', 'data-aimid', 'data-contact-sn', 'data-chat-id'];
   const ACTIVE_ITEM_RE = /(?:active|selected|current|opened|focused)/i;
   const MESSAGE_SELECTOR = '.imMessage, .im-message';
+  const BADGE_SELECTOR = '[class*="unread" i], [class*="counter" i], [class*="badge" i], [data-unread]';
+  const TIME_CLASS_RE = /(?:time|date|stamp|when|clock)/i;
+  const NON_CHAT_CLASS_RE = /(?:section-?head|list-?head|group-?head|group-?title|divider|separator|tab-?bar|tabs\b|toolbar|search-?box|search-?bar|folder-?bar)/i;
+  const SECTION_LABEL_RE = /^(?:chats|all chats|pinned|unread|important|recent|contacts|messages|threads|channels|direct messages|чаты|все чаты|закрепл[её]нные|непрочитанные|важные|недавние|контакты|сообщения|треды|каналы)$/i;
+  const ARCHIVE_LABEL_RE = /^(?:archive|archived|archived chats|архив)$/i;
+  const FAVORITES_LABEL_RE = /^(?:favorites|favourites|saved messages|избранное)$/i;
+
+  // Standalone EN + RU timestamp/date tokens (matched on individual leaf text nodes).
+  const TIMESTAMP_RE = new RegExp([
+    '^\\d{1,2}:\\d{2}(?:\\s?[ap]m)?$',
+    '^(?:yesterday|today|just now|now|вчера|сегодня|только что|сейчас)$',
+    '^(?:mon|tue|tues|wed|thu|thur|thurs|fri|sat|sun|monday|tuesday|wednesday|thursday|friday|saturday|sunday|пн|вт|ср|чт|пт|сб|вс|понедельник|вторник|среда|четверг|пятница|суббота|воскресенье)\\.?$',
+    '^\\d{1,2}[./-]\\d{1,2}(?:[./-]\\d{2,4})?$',
+    '^\\d{1,2}\\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|янв|фев|мар|апр|ма[йя]|июн|июл|авг|сен|окт|ноя|дек)[a-zа-яё.]*(?:\\s+\\d{2,4})?$',
+    '^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\\s+\\d{1,2}(?:,?\\s+\\d{2,4})?$',
+  ].join('|'), 'i');
+
+  // Belt-and-suspenders stripper if a build glues an unambiguous timestamp directly onto the end of a title node.
+  const GLUED_TIMESTAMP_RE = /^(.{2,}?)(yesterday|today|вчера|сегодня|\d{1,2}:\d{2}|\d{2}\.\d{2}\.\d{2,4})$/i;
+
   const TABS = [
     { id: 'all', label: 'All' },
     { id: 'unread', label: 'Unread' },
@@ -62,10 +82,18 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       ['path', { d: 'm13.3 13.3 3.45 3.45' }],
     ],
     group: [
-      ['circle', { cx: '8', cy: '7.5', r: '2.5' }],
+      ['circle', { cx: '8', cy: '7.5', r: '2.4' }],
       ['path', { d: 'M3.5 15.5a4.5 4.5 0 0 1 9 0' }],
       ['circle', { cx: '14', cy: '8.5', r: '1.8' }],
       ['path', { d: 'M14 12.2a3.2 3.2 0 0 1 3 3.3' }],
+    ],
+    archive: [
+      ['rect', { x: '3.25', y: '4', width: '13.5', height: '3.25', rx: '1' }],
+      ['path', { d: 'M4.5 7.25v7.25a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V7.25' }],
+      ['path', { d: 'M8.25 10.75h3.5' }],
+    ],
+    favorite: [
+      ['path', { d: 'm10 3.2 2.05 4.15 4.58.67-3.31 3.23.78 4.55L10 13.65 5.9 15.8l.78-4.55-3.31-3.23 4.58-.67L10 3.2Z' }],
     ],
     command: [
       ['path', { d: 'm6 7 3.5 3L6 13' }],
@@ -111,7 +139,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       return { score: Math.round(total / tokens.length), ranges };
     }
 
-    // Subsequence fuzzy match
     let qi = 0;
     let score = 0;
     let consecutive = 0;
@@ -130,7 +157,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     if (qi !== query.length) return null;
     score -= Math.min(target.length - query.length, 40);
 
-    // Collapse adjacent indices into highlight ranges
     const ranges = [];
     for (const idx of indices) {
       const last = ranges[ranges.length - 1];
@@ -238,7 +264,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   function extractUnread(el) {
     let unread = 0;
     let mentioned = false;
-    const badges = el.querySelectorAll('[class*="unread" i], [class*="counter" i], [class*="badge" i], [data-unread]');
+    const badges = el.querySelectorAll(BADGE_SELECTOR);
     for (const badge of badges) {
       const attr = badge.getAttribute('data-unread');
       if (attr && /^\d+$/.test(attr)) unread = Math.max(unread, Number(attr));
@@ -255,62 +281,163 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return { unread, mentioned };
   }
 
-  function extractChatMeta(el) {
-    const sn = extractSnFromElement(el);
-    const titleEl = el.querySelector('[class*="title" i], [class*="name" i], [class*="friendly" i], [class*="caption" i], strong, h3, h4');
-    const previewEl = el.querySelector('[class*="last" i], [class*="preview" i], [class*="message" i], [class*="snippet" i], [class*="text" i], [class*="sub" i]');
+  function isSafeImageUrl(url) {
+    return typeof url === 'string' && /^(?:https?:\/\/|blob:|data:image\/)/i.test(url);
+  }
 
-    let name = (titleEl?.textContent ?? '').replace(/\s+/g, ' ').trim();
-    let preview = (previewEl && previewEl !== titleEl ? previewEl.textContent : '')?.replace(/\s+/g, ' ').trim() || '';
-
-    if (!name) {
-      const lines = (el.innerText || el.textContent || '')
-        .split('\n')
-        .map((s) => s.trim())
-        .filter((s) => s && !/^\d{1,2}:\d{2}$/.test(s) && !/^\d+\+?$/.test(s));
-      name = lines[0] || sn;
-      if (!preview && lines.length > 1) preview = lines[1];
+  function extractAvatar(el) {
+    const avatarBox = el.querySelector('[class*="avatar" i], [class*="photo" i]');
+    const img = avatarBox?.querySelector('img') || el.querySelector('img');
+    if (img) {
+      const resolved = img.currentSrc || img.src || '';
+      if (isSafeImageUrl(resolved)) return { url: resolved, hasVisual: true };
     }
+    if (avatarBox) {
+      const inlineBg = avatarBox.style?.backgroundImage || '';
+      const bg = inlineBg && inlineBg !== 'none' ? inlineBg : getComputedStyle(avatarBox).backgroundImage;
+      const m = bg?.match(/url\(["']?([^"')]+)["']?\)/i);
+      if (m && isSafeImageUrl(m[1])) return { url: m[1], hasVisual: true };
+      return { url: '', hasVisual: true };
+    }
+    const hasVisual = Boolean(el.querySelector('canvas, svg'));
+    return { url: '', hasVisual };
+  }
+
+  // Zero-reflow leaf text walker: separates chat title, timestamp, and preview cleanly
+  // without concatenating sibling spans (e.g. prevents "engine-core" + "yesterday" -> "engine-coreyesterday").
+  function extractStructuredText(el) {
+    const nameParts = [];
+    const previewParts = [];
+    const otherParts = [];
+    let time = '';
+
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let node;
+    while ((node = walker.nextNode())) {
+      const raw = node.nodeValue?.replace(/\s+/g, ' ').trim();
+      if (!raw) continue;
+      const parent = node.parentElement;
+      if (!parent) continue;
+      if (parent.closest('svg, style, script, [hidden], [aria-hidden="true"]')) continue;
+      if (parent.closest(BADGE_SELECTOR)) continue;
+
+      const parentCls = typeof parent.className === 'string' ? parent.className : '';
+      const timeHost = parent.tagName === 'TIME' || TIME_CLASS_RE.test(parentCls) || Boolean(parent.closest('time, [class*="time" i], [class*="date" i]'));
+      if (timeHost || TIMESTAMP_RE.test(raw)) {
+        if (!time && raw.length <= 24) time = raw;
+        continue;
+      }
+
+      // Skip single/two-char monogram letters inside avatar containers
+      if (raw.length <= 2 && parent.closest('[class*="avatar" i], [class*="photo" i]')) continue;
+
+      // Classify by closest semantic leaf element
+      if (/(?:title|name|friendly|caption)/i.test(parentCls) || parent.tagName === 'STRONG') {
+        nameParts.push(raw);
+      } else if (/(?:last|preview|message|snippet|sub|draft|body|desc)/i.test(parentCls)) {
+        previewParts.push(raw);
+      } else {
+        otherParts.push(raw);
+      }
+    }
+
+    let name = nameParts[0] || otherParts[0] || '';
+    const extraName = nameParts.slice(1);
+    const restOther = nameParts.length ? otherParts : otherParts.slice(1);
+    let preview = [...previewParts, ...extraName, ...restOther].join(' ').replace(/\s+/g, ' ').trim();
+
+    // Belt-and-suspenders peel if a timestamp was literally glued into the same text node
+    const glued = name.match(GLUED_TIMESTAMP_RE);
+    if (glued) {
+      name = glued[1].trim();
+      if (!time) time = glued[2].trim();
+    }
+
+    // Avoid repeating the chat name verbatim as the preview
+    if (preview && normalizeText(preview) === normalizeText(name)) preview = '';
+
+    return { name: name.slice(0, 80), preview: preview.slice(0, 100), time: time.slice(0, 24) };
+  }
+
+  function extractChatMeta(el) {
+    const tag = el.tagName;
+    if (/^H[1-6]$/.test(tag) || tag === 'HEADER' || el.getAttribute('role') === 'heading') return null;
+    const cls = typeof el.className === 'string' ? el.className : '';
+    if (NON_CHAT_CLASS_RE.test(cls)) return null;
+
+    const sn = extractSnFromElement(el);
+    const { name, preview, time } = extractStructuredText(el);
     if (!name) return null;
 
     const { unread, mentioned } = extractUnread(el);
-    const img = el.querySelector('img[src]');
-    const rawAvatar = img?.getAttribute('src') || '';
-    const avatar = /^(?:https?:\/\/|data:image\/)/i.test(rawAvatar) ? rawAvatar : '';
-    const cls = typeof el.className === 'string' ? el.className : '';
+    const avatar = extractAvatar(el);
+
+    // Filter out non-chat section headers like "Chats" / "Чаты" / "Pinned"
+    if (!sn && SECTION_LABEL_RE.test(name) && !preview && !time && !unread) return null;
+    if (!sn && !avatar.hasVisual && !preview && !time) return null;
+
+    const isArchive = !sn && ARCHIVE_LABEL_RE.test(name);
+    const isFavorites = FAVORITES_LABEL_RE.test(name);
     const active = ACTIVE_ITEM_RE.test(cls)
       || el.getAttribute('aria-selected') === 'true'
       || el.getAttribute('aria-current') === 'page'
       || el.getAttribute('aria-current') === 'true'
       || Boolean(sn && currentChat?.sn === sn);
 
+    let kind = 'chat';
+    if (isArchive) kind = 'archive';
+    else if (isFavorites) kind = 'favorite';
+    else if (sn.endsWith('@chat.agent')) kind = 'group';
+
     return {
       sn,
-      name: name.slice(0, 80),
-      subtitle: preview.slice(0, 96) || (sn && sn !== name ? sn : ''),
+      name,
+      subtitle: preview || (sn && sn !== name ? sn : ''),
+      time,
       unread,
       mentioned,
       active,
-      avatar,
-      kind: sn.endsWith('@chat.agent') ? 'group' : 'chat',
+      avatar: avatar.url,
+      kind,
       source: 'sidebar',
       el,
     };
   }
 
-  // Resilient multi-strategy scanner for VK Teams Web sidebar dialogs.
+  function findSidebarRoot() {
+    const selectors = [
+      '[class*="dialog-list" i]',
+      '[class*="dialogs-list" i]',
+      '[class*="chat-list" i]',
+      '[class*="chats-list" i]',
+      '[class*="recents" i]',
+      'aside',
+    ];
+    for (const sel of selectors) {
+      for (const el of document.querySelectorAll(sel)) {
+        if (el.closest(MESSAGE_SELECTOR) || el.closest('.vk-quick-switcher-host, .vk-custom-emoji-picker')) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width >= 160 && rect.height >= 200 && rect.left < window.innerWidth * 0.45) return el;
+      }
+    }
+    return document.body;
+  }
+
+  // Fast, scoped, multi-strategy scanner for VK Teams Web sidebar dialogs.
   function scanSidebarChats() {
+    const root = findSidebarRoot();
     const candidates = new Set();
     const explicitSelectors = CHAT_SN_ATTRS.map((a) => `[${a}]`).join(',');
-    for (const el of document.querySelectorAll(explicitSelectors)) {
+    for (const el of root.querySelectorAll(explicitSelectors)) {
       if (el.closest(MESSAGE_SELECTOR) || el.closest('.vk-quick-switcher-host, .vk-custom-emoji-picker')) continue;
       candidates.add(el);
     }
 
-    const listContainers = document.querySelectorAll(
+    const listContainers = root.querySelectorAll(
       '[class*="dialog-list" i], [class*="dialogs" i], [class*="chat-list" i], [class*="chats-list" i], [class*="recents" i], [role="listbox"], [role="list"]',
     );
-    for (const box of listContainers) {
+    const containers = listContainers.length ? listContainers : [root];
+    for (const box of containers) {
       if (box.closest(MESSAGE_SELECTOR) || box.closest('.vk-quick-switcher-host, .vk-custom-emoji-picker')) continue;
       for (const item of box.querySelectorAll(':scope > *, [role="listitem"], [role="option"], [class*="dialog" i][class*="item" i], [class*="chat" i][class*="item" i], a[href]')) {
         if (item.closest(MESSAGE_SELECTOR)) continue;
@@ -319,7 +446,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     }
 
     if (candidates.size < 2) {
-      for (const a of document.querySelectorAll('a[href*="@"]')) {
+      for (const a of root.querySelectorAll('a[href*="@"]')) {
         if (a.closest(MESSAGE_SELECTOR) || a.closest('.vk-quick-switcher-host, .vk-custom-emoji-picker')) continue;
         candidates.add(a);
       }
@@ -329,9 +456,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const seenKeys = new Set();
     for (const el of candidates) {
       if (!el.isConnected) continue;
+      // Skip wrapper containers that contain multiple candidate rows
+      if (el.querySelector('[role="listitem"], [role="option"]')) continue;
       const rect = el.getBoundingClientRect();
-      if (rect.width < 110 || rect.height < 28 || rect.height > 140) continue;
-      // Ignore main message column elements if any slipped in (sidebar lives on left half on desktop)
+      if (rect.width < 110 || rect.height < 34 || rect.height > 120) continue;
       if (window.innerWidth >= 760 && rect.left > window.innerWidth * 0.48) continue;
       const meta = extractChatMeta(el);
       if (!meta) continue;
@@ -364,7 +492,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   function recordVisit(chat) {
-    if (!chat || (!chat.sn && !chat.name)) return;
+    if (!chat || (!chat.sn && !chat.name) || chat.kind === 'archive') return;
     const key = chat.sn || `name:${normalizeText(chat.name)}`;
     const prevKey = currentChat ? (currentChat.sn || `name:${normalizeText(currentChat.name)}`) : '';
     if (prevKey && prevKey !== key) {
@@ -416,6 +544,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return false;
   }
 
+  function scheduleFocusComposer(delayMs = 60) {
+    clearTimeout(composerFocusTimer);
+    composerFocusTimer = setTimeout(() => {
+      composerFocusTimer = 0;
+      if (!modal) focusComposer();
+    }, delayMs);
+  }
+
   function clickChatElement(el) {
     if (!el?.isConnected) return false;
     try {
@@ -450,24 +586,16 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return false;
   }
 
-  function scheduleFocusComposer(delayMs = 60) {
-    clearTimeout(composerFocusTimer);
-    composerFocusTimer = setTimeout(() => {
-      composerFocusTimer = 0;
-      if (!modal) focusComposer();
-    }, delayMs);
-  }
-
   function navigateToChat(item) {
     if (!item) return false;
-    const sidebar = scanSidebarChats();
     let targetEl = item.el?.isConnected ? item.el : null;
-    if (!targetEl && item.sn) {
-      targetEl = sidebar.find((c) => c.sn === item.sn)?.el ?? null;
-    }
-    if (!targetEl && item.name) {
-      const targetName = normalizeText(item.name);
-      targetEl = sidebar.find((c) => normalizeText(c.name) === targetName)?.el ?? null;
+    if (!targetEl) {
+      const sidebar = scanSidebarChats();
+      if (item.sn) targetEl = sidebar.find((c) => c.sn === item.sn)?.el ?? null;
+      if (!targetEl && item.name) {
+        const targetName = normalizeText(item.name);
+        targetEl = sidebar.find((c) => normalizeText(c.name) === targetName)?.el ?? null;
+      }
     }
 
     if (targetEl && clickChatElement(targetEl)) {
@@ -503,7 +631,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   function jumpUnread(direction = 1) {
-    const chats = scanSidebarChats().filter((c) => c.unread > 0 || c.mentioned);
+    const chats = scanSidebarChats().filter((c) => c.kind !== 'archive' && (c.unread > 0 || c.mentioned));
     if (!chats.length) {
       showToast('No unread chats');
       return false;
@@ -578,7 +706,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       {
         id: 'cmd:settings',
         name: 'Open extension settings',
-        subtitle: 'Manage VK Teams servers, Appearance, and Shortcuts',
+        subtitle: 'Manage VK Teams servers, Shortcuts, and Appearance',
         shortcut: '',
         kind: 'command',
         run: () => openExtensionSettings(),
@@ -592,7 +720,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       toastEl.className = 'vk-quick-switcher-toast';
       toastEl.setAttribute('role', 'status');
       toastEl.setAttribute('aria-live', 'polite');
-      toastEl.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);z-index:10002;padding:7px 14px;border-radius:999px;background:#1d2735;color:#edf1f5;font:500 13px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.28);pointer-events:none;transition:opacity .15s;opacity:0';
+      toastEl.style.cssText = 'position:fixed;bottom:22px;left:50%;transform:translateX(-50%);z-index:10002;padding:8px 16px;border-radius:999px;background:#1d2735;color:#edf1f5;font:500 13.5px/1.3 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;box-shadow:0 8px 24px rgba(0,0,0,.28);pointer-events:none;transition:opacity .15s;opacity:0';
       document.body.append(toastEl);
     }
     toastEl.textContent = text;
@@ -614,86 +742,85 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         z-index: 10001;
         display: grid;
         place-items: start center;
-        padding: min(11vh, 84px) 12px 16px;
-        background: rgba(16, 22, 32, .32);
-        backdrop-filter: blur(2px);
+        padding: clamp(20px, 9vh, 84px) clamp(8px, 2.5vw, 24px) 20px;
+        background: rgba(16, 22, 32, .34);
+        backdrop-filter: blur(3px);
         color-scheme: light;
-        font: 14px/1.4 var(--page-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
+        font: 14px/1.45 var(--page-font, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif);
         color: #1d2126;
         --bg: #ffffff;
-        --surface-alt: #f5f7fa;
-        --hover: #eef3f9;
-        --selected: #e7f1fd;
+        --surface-alt: #f6f8fa;
+        --hover: #f1f5fa;
+        --selected: #e8f2fe;
         --text: #1d2126;
-        --muted: #828c99;
+        --muted: #7f8a98;
         --sep: #e6e9ee;
         --accent: #3584e4;
-        --accent-soft: #eef5fd;
-        --icon-bg: #f0f5fc;
-        --ok: #2a8a43;
-        --ok-soft: #e9f7ed;
+        --accent-soft: #edf4fd;
+        --icon-bg: #eef4fc;
+        --ok: #2c9647;
         --mark-bg: rgba(53, 132, 228, .18);
-        --kbd-bg: #f0f2f5;
+        --kbd-bg: #f1f3f6;
         --kbd-border: #d5dce4;
-        --shadow: 0 18px 48px rgba(15, 23, 36, .22), 0 0 0 1px rgba(15, 23, 36, .08);
+        --shadow: 0 22px 60px rgba(15, 23, 36, .24), 0 0 0 1px rgba(15, 23, 36, .08);
         -webkit-font-smoothing: antialiased;
+        text-rendering: optimizeLegibility;
       }
       :host([data-theme="dark"]) {
         color-scheme: dark;
         color: #edf1f5;
-        background: rgba(6, 10, 16, .55);
+        background: rgba(6, 10, 16, .58);
         --bg: #151d28;
-        --surface-alt: #121923;
-        --hover: #1d2735;
-        --selected: #20344c;
+        --surface-alt: #111822;
+        --hover: #1c2736;
+        --selected: #1f334b;
         --text: #edf1f5;
-        --muted: #8595a8;
+        --muted: #8696a9;
         --sep: rgba(255, 255, 255, .09);
         --accent: #4c97f0;
         --accent-soft: rgba(76, 151, 240, .18);
         --icon-bg: rgba(76, 151, 240, .16);
-        --ok: #54c973;
-        --ok-soft: rgba(84, 201, 115, .18);
+        --ok: #4cc46b;
         --mark-bg: rgba(76, 151, 240, .28);
-        --kbd-bg: #1f2b3b;
+        --kbd-bg: #1e2a3a;
         --kbd-border: rgba(255, 255, 255, .14);
-        --shadow: 0 22px 54px rgba(0, 0, 0, .62), 0 0 0 1px rgba(255, 255, 255, .1);
+        --shadow: 0 26px 68px rgba(0, 0, 0, .65), 0 0 0 1px rgba(255, 255, 255, .1);
       }
       *, *::before, *::after { box-sizing: border-box; }
       [hidden] { display: none !important; }
       @keyframes drop {
-        from { opacity: 0; transform: translateY(-6px) scale(.985); }
+        from { opacity: 0; transform: translateY(-6px) scale(.988); }
         to { opacity: 1; transform: none; }
       }
       .dialog {
-        width: min(580px, 100%);
-        max-height: calc(100dvh - 110px);
+        width: min(700px, 100%);
+        max-height: min(640px, calc(100dvh - 48px));
         display: flex;
         flex-direction: column;
-        border-radius: 12px;
+        border-radius: 14px;
         background: var(--bg);
         box-shadow: var(--shadow);
         overflow: hidden;
-        animation: drop .12s ease-out;
+        animation: drop .11s ease-out;
       }
       @media (prefers-reduced-motion: reduce) { .dialog { animation: none; } }
 
       .search-bar {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 11px 14px;
+        gap: 12px;
+        padding: 14px 18px;
         border-bottom: 1px solid var(--sep);
       }
       .search-icon {
-        width: 18px;
-        height: 18px;
+        width: 20px;
+        height: 20px;
         flex: none;
         color: var(--muted);
         display: grid;
         place-items: center;
       }
-      .search-icon svg { width: 18px; height: 18px; display: block; }
+      .search-icon svg { width: 20px; height: 20px; display: block; }
       .search-input {
         flex: 1;
         min-width: 0;
@@ -702,7 +829,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         background: transparent;
         color: var(--text);
         font: inherit;
-        font-size: 15px;
+        font-size: 15.5px;
         line-height: 1.4;
       }
       .search-input::placeholder { color: var(--muted); }
@@ -713,17 +840,20 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         border-radius: 50%;
         background: var(--accent);
         flex: none;
-        opacity: .75;
+        opacity: .8;
       }
 
       .tabs {
         display: flex;
         align-items: center;
-        gap: 2px;
-        padding: 0 12px;
+        gap: 4px;
+        padding: 0 16px;
         border-bottom: 1px solid var(--sep);
         background: var(--bg);
+        overflow-x: auto;
+        scrollbar-width: none;
       }
+      .tabs::-webkit-scrollbar { display: none; }
       .tab {
         appearance: none;
         border: 0;
@@ -731,13 +861,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         background: transparent;
         color: var(--muted);
         font: inherit;
-        font-size: 12.5px;
+        font-size: 13.5px;
         font-weight: 500;
-        padding: 8px 10px 7px;
+        padding: 10px 12px 9px;
         cursor: pointer;
+        white-space: nowrap;
         display: inline-flex;
         align-items: center;
-        gap: 5px;
+        gap: 6px;
       }
       .tab:hover { color: var(--text); }
       .tab[aria-selected="true"] {
@@ -746,13 +877,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         font-weight: 600;
       }
       .tab-count {
-        padding: 0 5px;
-        min-width: 17px;
-        height: 17px;
+        padding: 0 6px;
+        min-width: 19px;
+        height: 19px;
         border-radius: 999px;
         background: var(--accent-soft);
         color: var(--accent);
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: 650;
         display: inline-flex;
         align-items: center;
@@ -761,19 +892,20 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
       .list {
         flex: 1;
-        min-height: 120px;
-        max-height: min(376px, 52dvh);
+        min-height: 160px;
+        max-height: min(468px, 58dvh);
         overflow-y: auto;
         overscroll-behavior: contain;
-        padding: 6px;
+        padding: 8px;
         scrollbar-width: thin;
+        contain: layout style;
       }
       .item {
         display: flex;
         align-items: center;
-        gap: 10px;
-        padding: 7px 10px;
-        border-radius: 8px;
+        gap: 12px;
+        padding: 9px 12px;
+        border-radius: 10px;
         cursor: pointer;
         min-width: 0;
         user-select: none;
@@ -782,37 +914,44 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       .item[aria-selected="true"] { background: var(--selected); }
 
       .avatar {
-        width: 32px;
-        height: 32px;
+        width: 38px;
+        height: 38px;
         border-radius: 50%;
         flex: none;
         display: grid;
         place-items: center;
         background: var(--icon-bg);
         color: var(--accent);
-        font-size: 12.5px;
+        font-size: 13.5px;
         font-weight: 650;
         overflow: hidden;
       }
       .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
-      .avatar svg { width: 16px; height: 16px; display: block; }
+      .avatar svg { width: 18px; height: 18px; display: block; }
 
       .item-body {
         flex: 1;
         min-width: 0;
         display: grid;
-        gap: 1px;
+        gap: 2px;
+      }
+      .item-top {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        min-width: 0;
       }
       .item-title {
-        font-size: 13.5px;
-        font-weight: 500;
+        font-size: 14.5px;
+        font-weight: 550;
         color: var(--text);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        min-width: 0;
       }
       .item-sub {
-        font-size: 12px;
+        font-size: 12.5px;
         color: var(--muted);
         white-space: nowrap;
         overflow: hidden;
@@ -828,64 +967,72 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       .item-right {
         display: flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
         flex: none;
       }
+      .item-time {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+      }
       .unread-pill {
-        min-width: 20px;
-        height: 20px;
-        padding: 0 6px;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 7px;
         border-radius: 999px;
         background: var(--accent);
         color: #fff;
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: 650;
         display: inline-flex;
         align-items: center;
         justify-content: center;
       }
       .source-tag {
-        padding: 1px 6px;
+        padding: 2px 7px;
         border-radius: 6px;
         background: var(--surface-alt);
         color: var(--muted);
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: 500;
       }
       .kbd {
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        min-width: 20px;
-        height: 20px;
-        padding: 0 5px;
-        border-radius: 5px;
+        min-width: 22px;
+        height: 22px;
+        padding: 0 6px;
+        border-radius: 6px;
         background: var(--kbd-bg);
         border: 1px solid var(--kbd-border);
         color: var(--muted);
-        font: 600 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font: 600 11.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       .num-hint { display: none; }
       .dialog[data-mode="normal"] .num-hint { display: inline-flex; }
 
       .empty {
-        padding: 32px 16px;
+        padding: 40px 16px;
         text-align: center;
         color: var(--muted);
-        font-size: 13px;
+        font-size: 13.5px;
       }
 
       .help-panel {
-        padding: 10px 14px;
+        padding: 12px 18px;
         border-top: 1px solid var(--sep);
         background: var(--surface-alt);
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 6px 14px;
-        font-size: 12px;
+        gap: 7px 20px;
+        font-size: 12.5px;
       }
-      @media (max-width: 480px) {
+      @media (max-width: 560px) {
         .help-panel { grid-template-columns: 1fr; }
+        .search-bar { padding: 12px 14px; }
+        .item { padding: 8px 10px; gap: 10px; }
+        .avatar { width: 34px; height: 34px; }
       }
       .help-row {
         display: flex;
@@ -901,24 +1048,24 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 7px 12px;
+        padding: 9px 16px;
         border-top: 1px solid var(--sep);
         background: var(--surface-alt);
-        font-size: 11.5px;
+        font-size: 12px;
         color: var(--muted);
       }
       .status-left {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 9px;
         min-width: 0;
         overflow: hidden;
       }
       .mode-pill {
         flex: none;
-        padding: 2px 7px;
+        padding: 2px 8px;
         border-radius: 5px;
-        font: 700 10.5px/1.3 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font: 700 11px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         letter-spacing: 0.04em;
         background: var(--accent);
         color: #fff;
@@ -927,7 +1074,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         background: var(--ok);
       }
       .pending-key {
-        font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font: 700 11.5px/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
         color: var(--accent);
       }
       .status-hint {
@@ -940,8 +1087,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         border: 0;
         background: transparent;
         color: var(--muted);
-        width: 24px;
-        height: 24px;
+        width: 26px;
+        height: 26px;
         padding: 0;
         border-radius: 6px;
         display: grid;
@@ -950,13 +1097,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         flex: none;
       }
       .help-btn:hover { background: var(--hover); color: var(--text); }
-      .help-btn svg { width: 15px; height: 15px; display: block; }
+      .help-btn svg { width: 16px; height: 16px; display: block; }
     `);
     return styles;
   }
 
   function initialsFor(name) {
-    const parts = String(name ?? '').trim().split(/\s+/).filter(Boolean);
+    const parts = String(name ?? '').trim().split(/[\s\-_]+/).filter(Boolean);
     if (!parts.length) return '?';
     if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
     return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
@@ -1176,6 +1323,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
             sn: entry.sn,
             name: entry.name,
             subtitle: entry.subtitle || entry.sn || '',
+            time: '',
             unread: 0,
             mentioned: false,
             active: Boolean(currentChat?.sn && entry.sn === currentChat.sn),
@@ -1193,7 +1341,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     function computeItems() {
       const { effectiveTab, text } = parseQuery(input.value);
       const localChats = mergedLocalChats();
-      const unreadTotal = localChats.filter((c) => c.unread > 0 || c.mentioned).length;
+      const unreadTotal = localChats.filter((c) => c.kind !== 'archive' && (c.unread > 0 || c.mentioned)).length;
       unreadBadge.hidden = unreadTotal === 0;
       unreadBadge.textContent = String(unreadTotal);
 
@@ -1201,11 +1349,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       if (effectiveTab === 'commands') {
         pool = commands;
       } else if (effectiveTab === 'unread') {
-        pool = localChats.filter((c) => c.unread > 0 || c.mentioned);
+        pool = localChats.filter((c) => c.kind !== 'archive' && (c.unread > 0 || c.mentioned));
       } else if (effectiveTab === 'people') {
         const seen = new Set();
         for (const c of localChats) {
-          if (c.kind === 'group') continue;
+          if (c.kind === 'group' || c.kind === 'archive') continue;
           const k = c.sn || `name:${normalizeText(c.name)}`;
           seen.add(k);
           pool.push(c);
@@ -1217,7 +1365,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           pool.push(r);
         }
       } else {
-        // 'all'
         const seen = new Set();
         for (const c of localChats) {
           const k = c.sn || `name:${normalizeText(c.name)}`;
@@ -1241,7 +1388,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           .map((item) => ({
             item,
             ranges: [],
-            score: (item.unread > 0 ? 120 : 0) + (item.mentioned ? 60 : 0) + (item.mruBoost || 0) * 3 - (item.active ? 25 : 0),
+            score: (item.kind === 'archive' ? -80 : 0)
+              + (item.kind !== 'archive' && item.unread > 0 ? 120 : 0)
+              + (item.mentioned ? 60 : 0)
+              + (item.mruBoost || 0) * 3
+              - (item.active ? 25 : 0),
           }))
           .sort((a, b) => b.score - a.score);
       }
@@ -1257,7 +1408,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           subMatch ? subMatch.score : 0,
           snMatch ? snMatch.score + 15 : 0,
         );
-        const boost = (item.unread > 0 ? 35 : 0) + (item.mruBoost || 0) * 2 + (item.source === 'sidebar' ? 15 : 0);
+        const boost = (item.kind !== 'archive' && item.unread > 0 ? 35 : 0)
+          + (item.mruBoost || 0) * 2
+          + (item.source === 'sidebar' ? 15 : 0);
         ranked.push({
           item,
           ranges: nameMatch?.ranges ?? [],
@@ -1279,25 +1432,23 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }
     }
 
-    function updateSelectionDom() {
+    // O(1) selection update — touches only the previous and next DOM nodes.
+    function setSelection(nextIndex, { scroll = true } = {}) {
+      if (!visibleItems.length) return;
+      const clamped = Math.max(0, Math.min(nextIndex, visibleItems.length - 1));
       const nodes = listEl.children;
-      for (let i = 0; i < nodes.length; i++) {
-        const selected = i === selectedIndex;
-        nodes[i].setAttribute('aria-selected', String(selected));
-        if (selected) nodes[i].scrollIntoView({ block: 'nearest' });
+      if (nodes[selectedIndex]) nodes[selectedIndex].setAttribute('aria-selected', 'false');
+      selectedIndex = clamped;
+      const target = nodes[selectedIndex];
+      if (target) {
+        target.setAttribute('aria-selected', 'true');
+        if (scroll) target.scrollIntoView({ block: 'nearest' });
       }
     }
 
     function moveSelection(delta) {
       if (!visibleItems.length) return;
-      selectedIndex = (selectedIndex + delta + visibleItems.length) % visibleItems.length;
-      updateSelectionDom();
-    }
-
-    function jumpSelection(index) {
-      if (!visibleItems.length) return;
-      selectedIndex = Math.max(0, Math.min(index, visibleItems.length - 1));
-      updateSelectionDom();
+      setSelection((selectedIndex + delta + visibleItems.length) % visibleItems.length);
     }
 
     function renderList() {
@@ -1327,11 +1478,16 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         avatar.className = 'avatar';
         if (item.kind === 'command') {
           avatar.append(createSvg(ICONS.command));
+        } else if (item.kind === 'archive') {
+          avatar.append(createSvg(ICONS.archive));
+        } else if (item.kind === 'favorite') {
+          avatar.append(createSvg(ICONS.favorite));
         } else if (item.avatar) {
           const img = document.createElement('img');
           img.src = item.avatar;
           img.alt = '';
           img.loading = 'lazy';
+          img.decoding = 'async';
           img.addEventListener('error', () => {
             avatar.textContent = initialsFor(item.name);
           }, { once: true });
@@ -1344,10 +1500,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
         const body = document.createElement('div');
         body.className = 'item-body';
+        const top = document.createElement('div');
+        top.className = 'item-top';
         const title = document.createElement('div');
         title.className = 'item-title';
         title.append(renderHighlighted(item.name, ranges));
-        body.append(title);
+        top.append(title);
+        body.append(top);
         if (item.subtitle) {
           const sub = document.createElement('div');
           sub.className = 'item-sub';
@@ -1357,6 +1516,12 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
         const right = document.createElement('div');
         right.className = 'item-right';
+        if (item.time) {
+          const timeEl = document.createElement('span');
+          timeEl.className = 'item-time';
+          timeEl.textContent = item.time;
+          right.append(timeEl);
+        }
         if (item.source === 'directory') {
           const tag = document.createElement('span');
           tag.className = 'source-tag';
@@ -1395,10 +1560,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
         row.append(avatar, body, right);
         row.addEventListener('pointerenter', () => {
-          if (selectedIndex !== idx) {
-            selectedIndex = idx;
-            updateSelectionDom();
-          }
+          if (selectedIndex !== idx) setSelection(idx, { scroll: false });
         });
         row.addEventListener('click', () => activateItem(entry));
         frag.append(row);
@@ -1444,7 +1606,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         } finally {
           if (!signal.aborted) loadingDot.hidden = true;
         }
-      }, 220);
+      }, 200);
     }
 
     input.addEventListener('beforeinput', (e) => {
@@ -1485,7 +1647,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       if (!modal || e.isComposing) return;
       const code = e.code;
 
-      // Cmd+K toggles closed on macOS; Ctrl+K moves up like Vim/fzf/Telescope
       if (e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey && code === 'KeyK') {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1493,7 +1654,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         return;
       }
 
-      // Shared navigation in both INSERT and NORMAL modes
       if (e.ctrlKey && !e.metaKey && !e.altKey) {
         if (code === 'KeyJ' || code === 'KeyN') {
           e.preventDefault();
@@ -1510,13 +1670,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         if (code === 'KeyD') {
           e.preventDefault();
           e.stopImmediatePropagation();
-          jumpSelection(selectedIndex + 5);
+          setSelection(selectedIndex + 5);
           return;
         }
         if (code === 'KeyU') {
           e.preventDefault();
           e.stopImmediatePropagation();
-          jumpSelection(selectedIndex - 5);
+          setSelection(selectedIndex - 5);
           return;
         }
         if (code === 'BracketLeft') {
@@ -1563,7 +1723,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         return;
       }
 
-      // NORMAL mode Vim motions (physical e.code so EN + RU layouts behave identically!)
       if (mode === 'normal' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1571,10 +1730,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         if (code === 'KeyG') {
           if (e.shiftKey) {
             setPendingG(false);
-            jumpSelection(visibleItems.length - 1);
+            setSelection(visibleItems.length - 1);
           } else if (pendingG) {
             setPendingG(false);
-            jumpSelection(0);
+            setSelection(0);
           } else {
             setPendingG(true);
           }
@@ -1716,6 +1875,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     jumpPreviousChat,
     fuzzyMatch,
     scanSidebarChats,
+    extractStructuredText,
     isEditableTarget,
   };
 })();
