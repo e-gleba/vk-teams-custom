@@ -57,21 +57,29 @@ This generates ready-to-load browser folders in `dist/chromium/` and `dist/firef
 
 ## Connect your VK Teams server
 
-<p align="center">
-  <img src=".github/assets/setup_page.png" alt="VK Teams Custom Emoji setup page" width="640"/>
-</p>
+| Default | Dark blue |
+| :---: | :---: |
+| <img src=".github/assets/setup_page.png" alt="VK Teams Custom Emoji setup page (Default theme)" width="440"/> | <img src=".github/assets/setup_page_dark.png" alt="VK Teams Custom Emoji setup page (Dark blue theme)" width="440"/> |
 
 On first install (or whenever no servers are configured), the **Setup** page opens automatically and the toolbar icon displays a `!` badge until a server is connected (and a `+` badge whenever an unconnected VK Teams tab is open):
 
 1. **Detected VK Teams:** Open VK Teams / VK Workspace tabs appear at the top — click **Enable** for 1-click setup, or expand **Pick from open tabs** inside **Add server** for custom-branded corporate servers.
 2. **Manual URL:** Or paste any VK Teams web address (for example `webim.company.com` or `myteam.mail.ru`) and click **Connect**.
 3. Approve access for that site only (no broad all-sites permissions). The extension activates immediately on open VK Teams tabs and auto-detects the API endpoint and version from live traffic (optional override under **Advanced**).
+4. **Appearance:** Switch between **System**, **Default**, and **Dark blue** themes under **Appearance** (synced across both the full settings page and toolbar popup).
 
-You can also open the extension menu anytime from your browser toolbar to check status, switch to or remove servers, or add a new one:
+You can also open the extension menu anytime from your browser toolbar, or use the adaptive mobile layout on Firefox Android:
 
+| Toolbar popup (Default) | Toolbar popup (Dark blue) | Mobile (Firefox Android) |
+| :---: | :---: | :---: |
+| <img src=".github/assets/extension_menu.png" alt="VK Teams Custom Emoji toolbar popup (Default)" width="280"/> | <img src=".github/assets/extension_menu_dark.png" alt="VK Teams Custom Emoji toolbar popup (Dark blue)" width="280"/> | <img src=".github/assets/setup_mobile.png" alt="VK Teams Custom Emoji mobile setup page" width="240"/> |
+
+<details>
+<summary>Appearance settings preview</summary>
 <p align="center">
-  <img src=".github/assets/extension_menu.png" alt="VK Teams Custom Emoji toolbar popup menu" width="360"/>
+  <img src=".github/assets/setup_appearance.png" alt="VK Teams Custom Emoji appearance settings" width="640"/>
 </p>
+</details>
 
 ## Pick a reaction
 
