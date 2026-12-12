@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "VK Teams Custom Emoji",
-  "version": "0.0.5",
+  "version": "0.0.6",
   "description": "Custom emoji reactions for messages in VK Teams / VK Workspace web",
   "homepage_url": "https://github.com/e-gleba/vk-teams-custom",
   "permissions": ["storage", "scripting", "tabs"],
