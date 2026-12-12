@@ -255,7 +255,7 @@ globalThis.VK_TEAMS_RAPI = (() => {
     }
   }
 
-  async function searchPeople(keyword, { limit = 15, signal } = {}) {
+  async function searchPeople(keyword, { limit = 20, signal } = {}) {
     const query = String(keyword ?? '').trim();
     if (!query) return [];
     const res = await call('search', { keyword: query }, { signal, timeoutMs: 6000 });
@@ -269,12 +269,19 @@ globalThis.VK_TEAMS_RAPI = (() => {
       const anketa = entry.anketa ?? {};
       const fullName = [anketa.firstName, anketa.lastName].filter(Boolean).join(' ').trim();
       const name = String(anketa.friendly || fullName || anketa.nick || sn).trim();
-      const subtitle = [anketa.position || anketa.jobTitle || '', sn].filter(Boolean).join(' · ');
+      const position = String(anketa.position || anketa.jobTitle || '').trim();
+      const about = String(anketa.about || '').trim();
+      const bot = Boolean(entry.bot || anketa.bot || anketa.userType === 'bot' || entry.userType === 'bot');
+      const official = Boolean(entry.official || anketa.official);
+      const subtitle = [position || about, sn].filter(Boolean).join(' · ');
       out.push({
         sn,
         name,
         subtitle,
-        kind: sn.endsWith('@chat.agent') ? 'group' : 'person',
+        about: about || position,
+        bot,
+        official,
+        kind: bot ? 'bot' : sn.endsWith('@chat.agent') ? 'group' : 'person',
         source: 'directory',
       });
       if (out.length >= limit) break;
@@ -282,7 +289,7 @@ globalThis.VK_TEAMS_RAPI = (() => {
     return out;
   }
 
-  async function searchDialogs(keyword, { pagesize = 10, signal } = {}) {
+  async function searchDialogs(keyword, { pagesize = 20, signal } = {}) {
     const query = String(keyword ?? '').trim();
     if (!query) return [];
     const res = await call('searchAllDialogs', { pagesize, filter: { keyword: query } }, { signal, timeoutMs: 6000 });
@@ -302,13 +309,21 @@ globalThis.VK_TEAMS_RAPI = (() => {
       const sn = String(entry?.sn || entry?.chat?.sn || entry?.contact || '').trim();
       if (!sn || seen.has(sn)) continue;
       seen.add(sn);
-      const name = String(entry?.name || entry?.title || entry?.chat?.name || personNames.get(sn) || sn).trim();
-      const snippet = String(entry?.text || entry?.message?.text || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+      const chat = entry?.chat ?? {};
+      const name = String(entry?.name || entry?.title || chat.name || personNames.get(sn) || sn).trim();
+      const snippet = String(entry?.text || entry?.message?.text || chat.about || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+      const bot = Boolean(entry?.bot || chat.bot);
+      const official = Boolean(entry?.official || chat.official);
+      const chatType = String(entry?.chatType || chat.chatType || '');
       items.push({
         sn,
         name,
         subtitle: snippet || sn,
-        kind: sn.endsWith('@chat.agent') ? 'group' : 'person',
+        about: String(chat.about || entry?.about || '').trim(),
+        membersCount: typeof chat.membersCount === 'number' ? chat.membersCount : (typeof entry?.membersCount === 'number' ? entry.membersCount : 0),
+        bot,
+        official,
+        kind: bot ? 'bot' : chatType === 'channel' ? 'channel' : sn.endsWith('@chat.agent') ? 'group' : 'person',
         source: 'rapi',
       });
     }
@@ -319,6 +334,24 @@ globalThis.VK_TEAMS_RAPI = (() => {
     if (!sn) return null;
     const res = await call('getChatInfo', { sn, memberLimit }, { signal, timeoutMs: 5000 });
     return res.ok ? res.results : null;
+  }
+
+  async function getUserInfo(sn, { signal } = {}) {
+    if (!sn) return null;
+    const res = await call('getUserInfo', { sn }, { signal, timeoutMs: 5000 });
+    return res.ok ? res.results : null;
+  }
+
+  async function getArchive({ signal } = {}) {
+    const res = await call('archive/get', {}, { signal, timeoutMs: 6000 });
+    if (!res.ok || !res.results) return null;
+    const raw = Array.isArray(res.results.chats)
+      ? res.results.chats
+      : Array.isArray(res.results.sns)
+        ? res.results.sns
+        : null;
+    if (!raw) return null;
+    return raw.map((entry) => (typeof entry === 'string' ? entry : entry?.sn)).filter(Boolean);
   }
 
   async function markChatRead(sn, lastMsgId = '', { signal } = {}) {
@@ -376,6 +409,8 @@ globalThis.VK_TEAMS_RAPI = (() => {
     searchPeople,
     searchDialogs,
     getChatInfo,
+    getUserInfo,
+    getArchive,
     markChatRead,
     setChatMuted,
     setChatArchived,

@@ -1,6 +1,6 @@
 // Passive read-only MAIN-world network tap for VK Teams Web (runs at document_start).
-// Buffers early buddylist/histDlgState/myInfo events captured before document_idle and
-// replays them when quick-switcher.js signals ready, giving a complete real-time chat index.
+// Buffers early buddylist/histDlgState/myInfo/mchats/RAPI/WebSocket events captured before
+// document_idle and replays them when quick-switcher.js signals ready.
 (() => {
   'use strict';
 
@@ -9,25 +9,49 @@
 
   const CHANNEL = '__vkTeamsCustomTap';
   const READY_SIGNAL = '__vkTeamsCustomTapReady';
-  const RELEVANT_URL_RE = /(?:fetchEvents|\/bos\/|\/aim\/|\/api\/v\d+\/|\/rapi\/|\/wim\/)/i;
-  const BUFFER_LIMIT = 120;
+  const RELEVANT_URL_RE = /(?:fetchEvents|startSession|\/bos\/|\/aim\/|\/api\/v\d+\/|\/rapi\/|\/wim\/|getChat|getUser|getDialog|getHistory|archive|folder|search|buddy|contact)/i;
+  const WS_URL_RE = /(?:fetchEvents|\/bos\/|\/aim\/|\/api\/|\/rapi|\/wim|\/ws|socket|im)/i;
+  const BUFFER_LIMIT = 250;
 
   let consumerReady = false;
   const earlyBuffer = [];
 
+  function cleanStr(val, max = 140) {
+    if (typeof val !== 'string') return '';
+    return val.replace(/\s+/g, ' ').trim().slice(0, max);
+  }
+
   function extractMessageText(msg) {
     if (!msg || typeof msg !== 'object') return '';
-    if (typeof msg.text === 'string' && msg.text.trim()) return msg.text.replace(/\s+/g, ' ').trim().slice(0, 110);
+    if (typeof msg.text === 'string' && msg.text.trim()) return cleanStr(msg.text, 110);
     if (Array.isArray(msg.parts)) {
       for (const part of msg.parts) {
         const text = part?.text?.plain || part?.text || part?.caption || '';
-        if (typeof text === 'string' && text.trim()) return text.replace(/\s+/g, ' ').trim().slice(0, 110);
+        if (typeof text === 'string' && text.trim()) return cleanStr(text, 110);
       }
     }
-    if (msg.parts?.mainPart?.text?.plain) return String(msg.parts.mainPart.text.plain).replace(/\s+/g, ' ').trim().slice(0, 110);
+    if (msg.parts?.mainPart?.text?.plain) return cleanStr(String(msg.parts.mainPart.text.plain), 110);
     if (msg.sticker || msg.mediaType === 'sticker') return '[Sticker]';
     if (msg.filesharing || msg.mediaType === 'file') return '[File]';
     return '';
+  }
+
+  function isBotObj(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    return Boolean(
+      obj.bot === true
+      || obj.isBot === true
+      || obj.userType === 'bot'
+      || obj.type === 'bot'
+      || obj.role === 'bot'
+      || obj.anketa?.bot === true
+      || obj.anketa?.userType === 'bot',
+    );
+  }
+
+  function isOfficialObj(obj) {
+    if (!obj || typeof obj !== 'object') return false;
+    return Boolean(obj.official === true || obj.isOfficial === true || obj.anketa?.official === true);
   }
 
   function extractPayload(data, url) {
@@ -35,17 +59,67 @@
 
     const chats = [];
     const persons = {};
+    const personMeta = {};
     const hidden = [];
+    const folders = [];
     let mySn = '';
     let archivedSns = null;
     let unarchivedSns = null;
     let hasFullSnapshot = false;
 
     const addPerson = (p) => {
-      if (p?.sn && typeof p.sn === 'string') {
-        const friendly = p.friendly || p.nick || [p.firstName, p.lastName].filter(Boolean).join(' ').trim();
-        if (friendly) persons[p.sn] = String(friendly).trim();
+      const sn = cleanStr(p?.sn || p?.aimId || '', 120);
+      if (!sn) return;
+      const anketa = p?.anketa && typeof p.anketa === 'object' ? p.anketa : null;
+      const fullName = [p?.firstName || anketa?.firstName, p?.lastName || anketa?.lastName].filter(Boolean).join(' ').trim();
+      const friendly = cleanStr(p?.friendly || anketa?.friendly || p?.name || fullName || p?.nick || anketa?.nick || '', 100);
+      if (friendly) persons[sn] = friendly;
+      const bot = isBotObj(p);
+      const official = isOfficialObj(p);
+      const about = cleanStr(p?.about || anketa?.about || p?.position || anketa?.position || anketa?.jobTitle || '', 160);
+      if (bot || official || about) {
+        personMeta[sn] = {
+          ...(personMeta[sn] || {}),
+          ...(bot ? { bot: true } : {}),
+          ...(official ? { official: true } : {}),
+          ...(about ? { about } : {}),
+        };
       }
+    };
+
+    const pushChatObj = (obj, extra = {}) => {
+      if (!obj || typeof obj !== 'object') return;
+      const sn = cleanStr(obj.sn || obj.aimId || obj.chatId || obj.chat?.sn || '', 120);
+      if (!sn) return;
+      const info = obj.info && typeof obj.info === 'object' ? obj.info : obj.chat && typeof obj.chat === 'object' ? obj.chat : null;
+      const name = cleanStr(
+        obj.friendly || obj.name || obj.title || obj.chatName || info?.name || info?.friendly || obj.displayId || persons[sn] || '',
+        100,
+      );
+      const rec = { sn, ...extra };
+      if (name) rec.name = name;
+      const chatType = cleanStr(obj.chatType || info?.chatType || obj.type || '', 24);
+      if (chatType && chatType !== 'histDlgState' && chatType !== 'dlgState') rec.chatType = chatType;
+      if (isBotObj(obj) || isBotObj(info) || personMeta[sn]?.bot) rec.bot = true;
+      if (isOfficialObj(obj) || isOfficialObj(info) || personMeta[sn]?.official) rec.official = true;
+      const about = cleanStr(obj.about || info?.about || obj.description || obj.position || personMeta[sn]?.about || '', 160);
+      if (about) rec.about = about;
+      const members = obj.membersCount ?? info?.membersCount ?? obj.memberCount;
+      if (typeof members === 'number' && members > 0) rec.membersCount = members;
+      if (typeof obj.unreadCnt === 'number') rec.unread = obj.unreadCnt;
+      else if (typeof obj.unreadCount === 'number') rec.unread = obj.unreadCount;
+      if (typeof obj.attention === 'boolean') rec.attention = obj.attention;
+      const mentions = obj.unreadMentionMeCount ?? obj.unreadMentionsMeCount;
+      if (typeof mentions === 'number') rec.mentions = mentions;
+      if (obj.lastMsgId != null) rec.lastMsgId = String(obj.lastMsgId);
+      if (typeof obj.archived === 'boolean') rec.archived = obj.archived;
+      else if (typeof obj.inArchive === 'boolean') rec.archived = obj.inArchive;
+      if (typeof obj.muted === 'boolean') rec.muted = obj.muted;
+      else if (typeof obj.mute === 'boolean') rec.muted = obj.mute;
+      if (typeof obj.pinned === 'boolean') rec.pinned = obj.pinned;
+      else if (typeof obj.favorite === 'boolean') rec.pinned = obj.favorite;
+      if (typeof obj.stamp === 'string' && obj.stamp) rec.stamp = obj.stamp;
+      chats.push(rec);
     };
 
     // startSession response carries myInfo directly under response.data.myInfo
@@ -61,6 +135,7 @@
         : null;
 
     if (events) {
+      let dlgCount = 0;
       for (const ev of events) {
         const type = ev?.type;
         const d = ev?.eventData;
@@ -71,69 +146,87 @@
         } else if (type === 'buddylist') {
           hasFullSnapshot = true;
           for (const grp of Array.isArray(d.groups) ? d.groups : []) {
-            const grpArchived = /archive/i.test(String(grp?.name || ''));
+            const grpName = cleanStr(grp?.name || '', 60);
+            const grpArchived = /archive/i.test(grpName);
             for (const b of Array.isArray(grp?.buddies) ? grp.buddies : []) {
-              const sn = typeof b?.aimId === 'string' ? b.aimId.trim() : '';
+              const sn = cleanStr(b?.aimId || b?.sn || '', 120);
               if (!sn) continue;
-              chats.push({
+              const rec = {
                 sn,
-                name: String(b.friendly || b.displayId || sn).trim(),
-                chatType: b.chatType || '',
+                name: cleanStr(b.friendly || b.displayId || sn, 100),
+                chatType: cleanStr(b.chatType || '', 24),
                 muted: Boolean(b.mute || b.muted),
                 archived: Boolean(b.archived || b.inArchive || grpArchived),
                 pinned: Boolean(b.pinned || b.favorite),
-              });
+              };
+              if (isBotObj(b)) rec.bot = true;
+              if (isOfficialObj(b)) rec.official = true;
+              if (typeof b.about === 'string' && b.about.trim()) rec.about = cleanStr(b.about, 160);
+              if (grpName && !/^(?:general|buddies|default|contacts)$/i.test(grpName)) rec.folder = grpName;
+              chats.push(rec);
             }
           }
-        } else if (type === 'histDlgState') {
-          const sn = typeof d.sn === 'string' ? d.sn.trim() : '';
+        } else if (type === 'histDlgState' || type === 'dlgState') {
+          const sn = cleanStr(d.sn || '', 120);
           if (!sn) continue;
-          hasFullSnapshot = true;
+          dlgCount++;
           for (const p of Array.isArray(d.persons) ? d.persons : []) addPerson(p);
           const msgs = Array.isArray(d.messages) ? d.messages.filter((m) => m && typeof m === 'object') : [];
           let latest = null;
           for (const m of msgs) {
             if (!latest || (Number(m.time || 0) >= Number(latest.time || 0))) latest = m;
           }
-          const rec = { sn };
-          if (typeof d.unreadCnt === 'number') rec.unread = d.unreadCnt;
-          if (typeof d.attention === 'boolean') rec.attention = d.attention;
-          const mentions = d.unreadMentionMeCount ?? d.unreadMentionsMeCount;
-          if (typeof mentions === 'number') rec.mentions = mentions;
-          if (d.lastMsgId != null) rec.lastMsgId = String(d.lastMsgId);
-          if (typeof d.archived === 'boolean') rec.archived = d.archived;
-          if (typeof d.inArchive === 'boolean') rec.archived = d.inArchive;
-          if (typeof d.muted === 'boolean') rec.muted = d.muted;
-          if (typeof d.mute === 'boolean') rec.muted = d.mute;
-          if (typeof d.pinned === 'boolean') rec.pinned = d.pinned;
+          const extra = {};
           if (latest) {
             const text = extractMessageText(latest);
-            if (text) rec.lastText = text;
-            if (typeof latest.time === 'number' && latest.time > 0) rec.lastAt = latest.time;
+            if (text) extra.lastText = text;
+            if (typeof latest.time === 'number' && latest.time > 0) extra.lastAt = latest.time;
           }
-          if (persons[sn]) rec.name = persons[sn];
-          chats.push(rec);
+          pushChatObj(d, extra);
+        } else if (type === 'mchats' || type === 'chatInfo' || type === 'contacts' || type === 'presence') {
+          const list = Array.isArray(d.chats) ? d.chats
+            : Array.isArray(d.buddies) ? d.buddies
+              : Array.isArray(d.contacts) ? d.contacts
+                : Array.isArray(d) ? d
+                  : [d];
+          for (const item of list) {
+            addPerson(item);
+            pushChatObj(item);
+          }
+        } else if (type === 'userInfo') {
+          addPerson(d);
         } else if (type === 'hiddenChat' && typeof d.sn === 'string') {
           hidden.push(d.sn);
         } else if (type === 'archive' || type === 'archiveState') {
           const list = Array.isArray(d.chats) ? d.chats : Array.isArray(d.sns) ? d.sns : null;
-          if (list) archivedSns = list.filter((s) => typeof s === 'string');
+          if (list) archivedSns = list.map((s) => (typeof s === 'string' ? s : s?.sn)).filter(Boolean);
+        } else if (type === 'folders' || type === 'foldersUpdate') {
+          const list = Array.isArray(d.folders) ? d.folders : Array.isArray(d.list) ? d.list : [];
+          for (const f of list) {
+            const name = cleanStr(f?.name || f?.title || '', 60);
+            const sns = Array.isArray(f?.chats) ? f.chats : Array.isArray(f?.sns) ? f.sns : [];
+            if (name) folders.push({ id: String(f?.id ?? name), name, count: sns.length });
+          }
         }
       }
+      if (dlgCount >= 8) hasFullSnapshot = true;
     }
 
-    // 2. RAPI responses (getHistory, getChatInfo, searchAllDialogs, search, archive)
+    // 2. RAPI responses (getChatInfo, getChatsInfo, getUserInfo, getHistory, search, searchAllDialogs, archive, folders)
     const results = data?.results;
     if (results && typeof results === 'object') {
       if (Array.isArray(results.persons)) {
         for (const p of results.persons) addPerson(p);
       }
       if (/\/rapi\/getChatInfo\b/i.test(url) && typeof results.sn === 'string') {
-        chats.push({
-          sn: results.sn,
-          name: String(results.name || results.sn).trim(),
-          chatType: results.chatType || 'group',
-        });
+        pushChatObj(results);
+      }
+      if (/\/rapi\/getChatsInfo\b/i.test(url) && Array.isArray(results.chats)) {
+        for (const c of results.chats) pushChatObj(c);
+      }
+      if (/\/rapi\/getUserInfo\b/i.test(url)) {
+        addPerson(results);
+        if (typeof results.sn === 'string') pushChatObj(results);
       }
       if (/\/rapi\/getHistory\b/i.test(url) && typeof results.sn === 'string') {
         const rec = { sn: results.sn };
@@ -152,25 +245,55 @@
       }
       if (/\/rapi\/searchAllDialogs\b/i.test(url)) {
         const dialogs = Array.isArray(results.dialogs) ? results.dialogs : [];
-        for (const dlg of dialogs) {
-          const sn = String(dlg?.sn || dlg?.chat?.sn || '').trim();
-          if (!sn) continue;
-          chats.push({
-            sn,
-            name: String(dlg?.name || dlg?.title || dlg?.chat?.name || persons[sn] || sn).trim(),
-          });
+        for (const dlg of dialogs) pushChatObj(dlg);
+      }
+      if (/\/rapi\/search\b/i.test(url) && Array.isArray(results.data)) {
+        for (const entry of results.data) {
+          addPerson(entry);
+          if (entry?.sn && (isBotObj(entry) || entry.sn.endsWith('@chat.agent'))) {
+            pushChatObj(entry);
+          }
+        }
+      }
+      if (/\/rapi\/(?:contacts\/get|getDialogs|dialogs\/get)\b/i.test(url)) {
+        const list = Array.isArray(results.dialogs) ? results.dialogs
+          : Array.isArray(results.chats) ? results.chats
+            : Array.isArray(results.contacts) ? results.contacts
+              : [];
+        if (list.length >= 8) hasFullSnapshot = true;
+        for (const entry of list) {
+          addPerson(entry);
+          pushChatObj(entry);
+        }
+      }
+      if (/\/rapi\/folders/i.test(url) && Array.isArray(results.folders)) {
+        for (const f of results.folders) {
+          const name = cleanStr(f?.name || f?.title || '', 60);
+          const sns = Array.isArray(f?.chats) ? f.chats : Array.isArray(f?.sns) ? f.sns : [];
+          if (name) folders.push({ id: String(f?.id ?? name), name, count: sns.length });
         }
       }
     }
 
-    if (!chats.length && !Object.keys(persons).length && !hidden.length && !mySn && !archivedSns && !unarchivedSns) {
+    if (
+      !chats.length
+      && !Object.keys(persons).length
+      && !Object.keys(personMeta).length
+      && !hidden.length
+      && !folders.length
+      && !mySn
+      && !archivedSns
+      && !unarchivedSns
+    ) {
       return null;
     }
     return {
       [CHANNEL]: 1,
       chats,
       persons,
+      personMeta,
       hidden,
+      folders,
       mySn,
       archivedSns,
       unarchivedSns,
@@ -206,7 +329,7 @@
     }
   });
 
-  // Wrap fetch passively
+  // 1. Wrap fetch passively
   const nativeFetch = window.fetch;
   if (typeof nativeFetch === 'function') {
     window.fetch = function patchedFetch(input, init) {
@@ -226,7 +349,7 @@
     };
   }
 
-  // Wrap XMLHttpRequest passively
+  // 2. Wrap XMLHttpRequest passively
   const nativeOpen = XMLHttpRequest.prototype.open;
   const nativeSend = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function patchedOpen(_method, url) {
@@ -258,4 +381,31 @@
     }
     return nativeSend.apply(this, arguments);
   };
+
+  // 3. Wrap WebSocket passively (some corporate VK Teams builds push events over WS)
+  const NativeWebSocket = window.WebSocket;
+  if (typeof NativeWebSocket === 'function') {
+    class PatchedWebSocket extends NativeWebSocket {
+      constructor(url, protocols) {
+        if (protocols !== undefined) super(url, protocols);
+        else super(url);
+        try {
+          const wsUrl = String(url ?? '');
+          if (WS_URL_RE.test(wsUrl)) {
+            this.addEventListener('message', (ev) => {
+              if (typeof ev.data !== 'string' || ev.data.length < 2 || ev.data[0] !== '{') return;
+              try {
+                emit(JSON.parse(ev.data), wsUrl);
+              } catch {
+                // ignore non-JSON WS frames
+              }
+            });
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+    window.WebSocket = PatchedWebSocket;
+  }
 })();

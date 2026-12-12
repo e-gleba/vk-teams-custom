@@ -1,5 +1,6 @@
-// Vim-like Quick Switcher (Ctrl+K / Cmd+K) for VK Teams / VK Workspace web.
-// Powered by a passive real-time event-stream chat index (page-tap.js) + live RAPI search/actions + DOM fallback.
+// Vim-like Quick Switcher & Workspace Map (Ctrl+K / Cmd+K) for VK Teams / VK Workspace web.
+// Powered by a passive real-time event-stream + WebSocket tap (page-tap.js), read-only local cache
+// harvester, live RAPI name/info resolution & search, and live VK Teams DOM workspace map.
 // Isolated Shadow DOM UI, Vimium/Slack/VK Teams conflict-free shortcuts (e.code), zero innerHTML.
 globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   'use strict';
@@ -12,10 +13,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   const THEME_KEY = 'setupTheme';
   const MRU_KEY = `switcherMru:${INSTANCE}`;
   const INDEX_KEY = `chatIndex:${INSTANCE}`;
+  const INSPECTOR_KEY = 'switcherInspectorOpen';
   const TAP_CHANNEL = '__vkTeamsCustomTap';
   const TAP_READY = '__vkTeamsCustomTapReady';
-  const MRU_LIMIT = 30;
-  const INDEX_LIMIT = 400;
+  const MRU_LIMIT = 40;
+  const INDEX_LIMIT = 2500;
+  const RENDER_BATCH = 80;
+  const RESOLVE_CONCURRENCY = 4;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SN_RE = /[\w.+-]+@[\w.-]+/;
   const CHAT_SN_ATTRS = ['data-sn', 'data-chat-sn', 'data-dialog-id', 'data-aimid', 'data-contact-sn', 'data-chat-id'];
@@ -27,6 +31,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   const SECTION_LABEL_RE = /^(?:chats|all chats|pinned|unread|important|recent|contacts|messages|threads|channels|direct messages|чаты|все чаты|закрепл[её]нные|непрочитанные|важные|недавние|контакты|сообщения|треды|каналы)$/i;
   const ARCHIVE_LABEL_RE = /^(?:archive|archived|archived chats|архив)$/i;
   const FAVORITES_LABEL_RE = /^(?:favorites|favourites|saved messages|избранное)$/i;
+
+  const BOT_SN_RE = /(?:^|[._-])bot(?:$|[._@-])|@bot\.|(?:^|[._-])(?:service|notify|notification|alert|alerts|support|helpdesk|servicedesk|jira|gitlab|github|jenkins|grafana|calendar|remind|reminder|poll|metabot|vkteams|myteam|hr[-_]?bot|it[-_]?desk|system|noreply|no-reply)(?:$|[._@-])/i;
+  const BOT_NAME_RE = /(?:\bbot\b|\bбот\b|сервис|уведомлен|оповещен|поддержк|help\s*desk|service\s*desk|jira|gitlab|github|grafana|jenkins|metabot|календар|напоминан|ассистент|помощник)/i;
+  const SKIP_IDB_STORE_RE = /(?:message|msgs?\b|media|files?\b|blob|sticker|emoji|avatar.*blob|draft|analytics|telemetry|crash)/i;
 
   const TIMESTAMP_RE = new RegExp([
     '^\\d{1,2}:\\d{2}(?:\\s?[ap]m)?$',
@@ -43,18 +51,42 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     { id: 'all', label: 'All' },
     { id: 'unread', label: 'Unread' },
     { id: 'people', label: 'People' },
+    { id: 'bots', label: 'Bots' },
+    { id: 'map', label: 'Map' },
     { id: 'archived', label: 'Archived' },
     { id: 'commands', label: 'Commands' },
   ];
 
+  const MAP_SECTION_PATTERNS = [
+    { id: 'chats', label: 'Chats', group: 'Workspace', icon: 'chat', re: /^(?:chats?|messages?|dialogs?|чаты|сообщения|диалоги)$/i },
+    { id: 'calls', label: 'Calls & Meetings', group: 'Workspace', icon: 'call', re: /^(?:calls?|meetings?|video\s*calls?|звонки|встречи|видеозвонки)$/i },
+    { id: 'contacts', label: 'Contacts & Directory', group: 'Workspace', icon: 'group', re: /^(?:contacts?|people|directory|адресная книга|контакты|люди)$/i },
+    { id: 'tasks', label: 'Tasks', group: 'Workspace', icon: 'task', re: /^(?:tasks?|to-?do|задачи)$/i },
+    { id: 'calendar', label: 'Calendar', group: 'Workspace', icon: 'calendar', re: /^(?:calendar|schedule|календарь)$/i },
+    { id: 'mail', label: 'Mail', group: 'Workspace', icon: 'mail', re: /^(?:mail|email|inbox|почта)$/i },
+    { id: 'files', label: 'Files & Cloud', group: 'Workspace', icon: 'folder', re: /^(?:files?|cloud|drive|файлы|облако|диск)$/i },
+    { id: 'threads', label: 'Threads', group: 'Workspace', icon: 'chat', re: /^(?:threads?|треды|обсуждения)$/i },
+    { id: 'services', label: 'Services & Mini-apps', group: 'Workspace', icon: 'bot', re: /^(?:services?|apps?|mini-?apps?|bots?|сервисы|приложения|мини-?приложения|боты)$/i },
+    { id: 'settings', label: 'VK Teams Settings', group: 'Workspace', icon: 'settings', re: /^(?:settings?|preferences|настройки|параметры)$/i },
+    { id: 'profile', label: 'My Profile', group: 'Workspace', icon: 'person', re: /^(?:profile|account|my profile|профиль|аккаунт)$/i },
+    { id: 'new-chat', label: 'New Chat / Group', group: 'Create', icon: 'plus', re: /^(?:new chat|new group|new channel|create|compose|новый чат|создать|новая группа|новый канал)$/i },
+  ];
+
   let enabled = true;
   let themePref = 'system';
+  let inspectorOpen = true;
   let mru = [];
   let mySn = '';
   let hasApiSnapshot = false;
-  // Authoritative chat index keyed by SN (populated from page-tap.js buddylist/histDlgState + persisted).
+  // Authoritative chat index keyed by SN (populated from page-tap.js + IndexedDB/localStorage + persisted).
   const apiChats = new Map();
   const personNames = new Map();
+  const apiFolders = new Map();
+  const resolvedAttempted = new Set();
+  const resolveQueue = [];
+  let resolveInFlight = 0;
+  let archiveSynced = false;
+  let harvestInFlight = false;
   let persistTimer = 0;
 
   let currentChat = null;
@@ -98,6 +130,18 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       ['circle', { cx: '14', cy: '8.5', r: '1.8' }],
       ['path', { d: 'M14 12.2a3.2 3.2 0 0 1 3 3.3' }],
     ],
+    channel: [
+      ['path', { d: 'M4 11.5V8.5l8.5-3.5v10L4 11.5Z' }],
+      ['path', { d: 'M12.5 8.2a2.5 2.5 0 0 1 0 3.6' }],
+      ['path', { d: 'M6.2 12.4 7 15.8' }],
+    ],
+    bot: [
+      ['rect', { x: '4', y: '6.5', width: '12', height: '9', rx: '2.5' }],
+      ['path', { d: 'M10 3.5v3' }],
+      ['circle', { cx: '7.8', cy: '10.8', r: '.8', fill: 'currentColor', stroke: 'none' }],
+      ['circle', { cx: '12.2', cy: '10.8', r: '.8', fill: 'currentColor', stroke: 'none' }],
+      ['path', { d: 'M8 13.4h4' }],
+    ],
     archive: [
       ['rect', { x: '3.25', y: '4', width: '13.5', height: '3.25', rx: '1' }],
       ['path', { d: 'M4.5 7.25v7.25a1.5 1.5 0 0 0 1.5 1.5h8a1.5 1.5 0 0 0 1.5-1.5V7.25' }],
@@ -109,6 +153,47 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     command: [
       ['path', { d: 'm6 7 3.5 3L6 13' }],
       ['path', { d: 'M11 13h3.5' }],
+    ],
+    map: [
+      ['path', { d: 'M3.5 5.5 7.8 4l4.4 1.5L16.5 4v10.5L12.2 16l-4.4-1.5L3.5 16V5.5Z' }],
+      ['path', { d: 'M7.8 4v10.5M12.2 5.5V16' }],
+    ],
+    chat: [
+      ['path', { d: 'M4 5.5A1.5 1.5 0 0 1 5.5 4h9A1.5 1.5 0 0 1 16 5.5v7A1.5 1.5 0 0 1 14.5 14H8l-4 2.5V5.5Z' }],
+    ],
+    call: [
+      ['path', { d: 'M6.2 4.5h2.2l1 2.8-1.4 1.2a8.4 8.4 0 0 0 3.5 3.5l1.2-1.4 2.8 1v2.2a1.2 1.2 0 0 1-1.2 1.2A10.8 10.8 0 0 1 5 5.7 1.2 1.2 0 0 1 6.2 4.5Z' }],
+    ],
+    task: [
+      ['rect', { x: '4', y: '4', width: '12', height: '12', rx: '2.5' }],
+      ['path', { d: 'm7.5 10.2 1.8 1.8 3.5-4' }],
+    ],
+    calendar: [
+      ['rect', { x: '3.5', y: '5', width: '13', height: '11.5', rx: '2' }],
+      ['path', { d: 'M3.5 8.8h13M7 3.5v3M13 3.5v3' }],
+    ],
+    mail: [
+      ['rect', { x: '3.5', y: '5', width: '13', height: '10', rx: '1.8' }],
+      ['path', { d: 'm4.5 6.2 5.5 4.3 5.5-4.3' }],
+    ],
+    folder: [
+      ['path', { d: 'M3.5 6.2a1.5 1.5 0 0 1 1.5-1.5h3.2l1.5 1.6H15a1.5 1.5 0 0 1 1.5 1.5v6.4a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5V6.2Z' }],
+    ],
+    settings: [
+      ['circle', { cx: '10', cy: '10', r: '2.6' }],
+      ['path', { d: 'M10 3.4v1.7M10 14.9v1.7M3.4 10h1.7M14.9 10h1.7M5.3 5.3l1.2 1.2M13.5 13.5l1.2 1.2M14.7 5.3l-1.2 1.2M6.5 13.5l-1.2 1.2' }],
+    ],
+    person: [
+      ['circle', { cx: '10', cy: '7.2', r: '2.8' }],
+      ['path', { d: 'M4.5 16a5.5 5.5 0 0 1 11 0' }],
+    ],
+    plus: [
+      ['path', { d: 'M10 4.5v11M4.5 10h11' }],
+    ],
+    info: [
+      ['circle', { cx: '10', cy: '10', r: '7.25' }],
+      ['path', { d: 'M10 9v4.2' }],
+      ['circle', { cx: '10', cy: '6.5', r: '.7', fill: 'currentColor', stroke: 'none' }],
     ],
     help: [
       ['circle', { cx: '10', cy: '10', r: '7.25' }],
@@ -137,22 +222,79 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getFullYear()).slice(-2)}`;
   }
 
-  function inferKind(sn, chatType) {
+  function isBotOrService(chat) {
+    if (!chat) return false;
+    if (chat.bot || chat.service || chat.kind === 'bot') return true;
+    const sn = String(chat.sn || '');
+    const name = String(chat.name || '');
+    if (chat.official && !sn.endsWith('@chat.agent')) return true;
+    if (sn && !sn.endsWith('@chat.agent') && BOT_SN_RE.test(sn)) return true;
+    if (name && name !== sn && !sn.endsWith('@chat.agent') && BOT_NAME_RE.test(name)) return true;
+    return false;
+  }
+
+  function inferKind(sn, chatType, { bot = false, official = false, name = '' } = {}) {
     if (mySn && sn === mySn) return 'favorite';
+    if (bot || (!sn.endsWith('@chat.agent') && (official || BOT_SN_RE.test(sn) || (name && name !== sn && BOT_NAME_RE.test(name))))) {
+      return 'bot';
+    }
     if (chatType === 'channel') return 'channel';
     if (sn.endsWith('@chat.agent')) return 'group';
-    if (!sn.includes('@') && /^[A-Za-z0-9_.-]{1,64}$/.test(sn)) return 'bot';
+    if (sn && !sn.includes('@') && /^[A-Za-z][A-Za-z0-9_.-]{1,63}$/.test(sn)) return 'bot';
     return 'person';
+  }
+
+  function isUnresolvedName(chat) {
+    if (!chat?.sn) return false;
+    const name = String(chat.name || '').trim();
+    if (!name || name === chat.sn) return true;
+    if (/@chat\.agent$/i.test(name)) return true;
+    return false;
+  }
+
+  function formatDisplayTitle(item) {
+    if (!item) return '';
+    if (item.sn && isUnresolvedName(item)) {
+      if (item.sn.endsWith('@chat.agent')) {
+        const shortId = item.sn.slice(0, item.sn.indexOf('@'));
+        return `Group #${shortId.slice(-6)}`;
+      }
+      return item.sn;
+    }
+    return item.name || item.sn || '';
+  }
+
+  function kindLabel(item) {
+    if (!item) return '';
+    if (item.kind === 'command') return 'Command';
+    if (item.kind === 'map') return item.mapGroup || 'Section';
+    if (item.kind === 'favorite') return 'Favorites';
+    if (item.kind === 'archive' || item.archived) return 'Archived';
+    if (item.kind === 'bot' || isBotOrService(item)) return item.official ? 'Official Bot' : 'Bot / Service';
+    if (item.kind === 'channel') return 'Channel';
+    if (item.kind === 'group') return 'Group';
+    return 'Direct';
   }
 
   function schedulePersistIndex() {
     clearTimeout(persistTimer);
     persistTimer = setTimeout(() => {
       const list = [...apiChats.values()]
-        .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
+        .sort((a, b) => {
+          const scoreA = (a.unread ? 2 : 0) + (a.pinned ? 1 : 0);
+          const scoreB = (b.unread ? 2 : 0) + (b.pinned ? 1 : 0);
+          return scoreB - scoreA || (b.lastAt || 0) - (a.lastAt || 0);
+        })
         .slice(0, INDEX_LIMIT);
-      void api.storage?.local?.set({ [INDEX_KEY]: { mySn, hasApiSnapshot, chats: list } }).catch?.(() => {});
-    }, 800);
+      void api.storage?.local?.set({
+        [INDEX_KEY]: {
+          mySn,
+          hasApiSnapshot,
+          folders: [...apiFolders.values()],
+          chats: list,
+        },
+      }).catch?.(() => {});
+    }, 900);
   }
 
   function applyTapPayload(payload) {
@@ -166,16 +308,34 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       hasApiSnapshot = true;
       changed = true;
     }
+    if (Array.isArray(payload.folders)) {
+      for (const f of payload.folders) {
+        if (f?.name) {
+          apiFolders.set(f.id || f.name, { id: f.id || f.name, name: f.name, count: f.count || 0 });
+          changed = true;
+        }
+      }
+    }
     if (payload.persons && typeof payload.persons === 'object') {
       for (const [sn, friendly] of Object.entries(payload.persons)) {
         if (sn && typeof friendly === 'string' && friendly) {
           personNames.set(sn, friendly);
           const existing = apiChats.get(sn);
-          if (existing && (!existing.name || existing.name === sn)) {
+          if (existing && isUnresolvedName(existing)) {
             existing.name = friendly;
+            existing.kind = inferKind(sn, existing.chatType || '', existing);
             changed = true;
           }
         }
+      }
+    }
+    if (payload.personMeta && typeof payload.personMeta === 'object') {
+      for (const [sn, meta] of Object.entries(payload.personMeta)) {
+        const existing = apiChats.get(sn);
+        if (!existing || !meta) continue;
+        if (meta.bot) { existing.bot = true; existing.kind = 'bot'; changed = true; }
+        if (meta.official) { existing.official = true; changed = true; }
+        if (meta.about && !existing.about) { existing.about = meta.about; changed = true; }
       }
     }
     for (const rec of Array.isArray(payload.chats) ? payload.chats : []) {
@@ -184,7 +344,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       const prev = apiChats.get(sn) || {
         sn,
         name: personNames.get(sn) || sn,
-        kind: inferKind(sn, rec.chatType),
+        chatType: '',
+        kind: inferKind(sn, rec.chatType || '', { bot: Boolean(rec.bot), official: Boolean(rec.official), name: rec.name || '' }),
+        about: '',
+        membersCount: 0,
+        bot: false,
+        official: false,
+        folder: '',
         unread: 0,
         attention: false,
         mentions: 0,
@@ -195,9 +361,16 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         lastAt: 0,
         lastText: '',
       };
-      if (rec.name && (rec.name !== sn || !prev.name || prev.name === sn)) prev.name = rec.name;
-      if (rec.chatType) prev.kind = inferKind(sn, rec.chatType);
-      else if (mySn && sn === mySn) prev.kind = 'favorite';
+      if (rec.name && !/@chat\.agent$/i.test(rec.name) && (rec.name !== sn || isUnresolvedName(prev))) {
+        prev.name = rec.name;
+      }
+      if (rec.chatType) prev.chatType = rec.chatType;
+      if (rec.bot) prev.bot = true;
+      if (rec.official) prev.official = true;
+      if (typeof rec.about === 'string' && rec.about.trim()) prev.about = rec.about.trim();
+      if (typeof rec.membersCount === 'number' && rec.membersCount > 0) prev.membersCount = rec.membersCount;
+      if (typeof rec.folder === 'string' && rec.folder.trim()) prev.folder = rec.folder.trim();
+      prev.kind = inferKind(sn, prev.chatType, prev);
       if (typeof rec.unread === 'number') prev.unread = Math.max(0, rec.unread);
       if (typeof rec.attention === 'boolean') prev.attention = rec.attention;
       if (typeof rec.mentions === 'number') prev.mentions = Math.max(0, rec.mentions);
@@ -220,7 +393,32 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     if (Array.isArray(payload.archivedSns)) {
       for (const sn of payload.archivedSns) {
         const entry = apiChats.get(sn);
-        if (entry) { entry.archived = true; changed = true; }
+        if (entry) {
+          entry.archived = true;
+          changed = true;
+        } else if (typeof sn === 'string' && sn.trim()) {
+          apiChats.set(sn, {
+            sn,
+            name: personNames.get(sn) || sn,
+            chatType: '',
+            kind: inferKind(sn, ''),
+            about: '',
+            membersCount: 0,
+            bot: false,
+            official: false,
+            folder: '',
+            unread: 0,
+            attention: false,
+            mentions: 0,
+            archived: true,
+            muted: false,
+            pinned: false,
+            lastMsgId: '',
+            lastAt: 0,
+            lastText: '',
+          });
+          changed = true;
+        }
       }
     }
     if (Array.isArray(payload.unarchivedSns)) {
@@ -232,6 +430,94 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     if (changed) {
       schedulePersistIndex();
       if (modal?.refresh) modal.refresh();
+    }
+  }
+
+  // Background throttled RAPI metadata resolver: turns raw `@chat.agent` and unknown SNs into
+  // real chat names, descriptions, member counts, and bot/official flags without hammering the API.
+  async function runResolveWorker() {
+    if (!rapi || resolveInFlight >= RESOLVE_CONCURRENCY) return;
+    while (resolveInFlight < RESOLVE_CONCURRENCY && resolveQueue.length) {
+      const sn = resolveQueue.shift();
+      if (!sn) continue;
+      resolveInFlight++;
+      (async () => {
+        try {
+          if (sn.endsWith('@chat.agent')) {
+            const info = await rapi.getChatInfo?.(sn, { memberLimit: 1 });
+            if (info && typeof info === 'object') {
+              applyTapPayload({
+                chats: [{
+                  sn,
+                  name: info.name || info.friendly || '',
+                  about: info.about || '',
+                  chatType: info.chatType || 'group',
+                  membersCount: typeof info.membersCount === 'number' ? info.membersCount : 0,
+                  official: Boolean(info.official),
+                  bot: Boolean(info.bot),
+                }],
+              });
+            }
+          } else {
+            const info = await rapi.getUserInfo?.(sn);
+            if (info && typeof info === 'object') {
+              const anketa = info.anketa && typeof info.anketa === 'object' ? info.anketa : info;
+              const fullName = [anketa.firstName, anketa.lastName].filter(Boolean).join(' ').trim();
+              const name = String(anketa.friendly || info.friendly || fullName || anketa.nick || '').trim();
+              const about = String(anketa.about || info.about || anketa.position || anketa.jobTitle || '').trim();
+              applyTapPayload({
+                chats: [{
+                  sn,
+                  name,
+                  about,
+                  bot: Boolean(info.bot || anketa.bot || anketa.userType === 'bot'),
+                  official: Boolean(info.official || anketa.official),
+                }],
+              });
+            }
+          }
+        } catch {
+          // silent; cached in resolvedAttempted for this session
+        } finally {
+          resolveInFlight--;
+          if (resolveQueue.length) void runResolveWorker();
+        }
+      })();
+    }
+  }
+
+  function enqueueResolve(items, { priority = false, limit = 24 } = {}) {
+    if (!rapi?.getAimsid?.()) return;
+    let added = 0;
+    for (const item of items) {
+      if (added >= limit) break;
+      const sn = item?.sn;
+      if (!sn || resolvedAttempted.has(sn)) continue;
+      const needsName = isUnresolvedName(item);
+      const needsRichInfo = priority && sn.endsWith('@chat.agent') && !item.membersCount && !item.about;
+      if (!needsName && !needsRichInfo) continue;
+      resolvedAttempted.add(sn);
+      if (priority) resolveQueue.unshift(sn);
+      else resolveQueue.push(sn);
+      added++;
+    }
+    if (added) void runResolveWorker();
+  }
+
+  async function syncArchiveFromRapi() {
+    if (archiveSynced || !rapi?.getArchive || !rapi?.getAimsid?.()) return;
+    archiveSynced = true;
+    try {
+      const archived = await rapi.getArchive();
+      if (Array.isArray(archived) && archived.length) {
+        applyTapPayload({ archivedSns: archived });
+        const unresolved = archived
+          .map((sn) => apiChats.get(sn))
+          .filter((c) => c && isUnresolvedName(c));
+        enqueueResolve(unresolved, { limit: 20 });
+      }
+    } catch {
+      // optional RAPI endpoint on some servers
     }
   }
 
@@ -359,12 +645,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
   function pageFontFamily() {
     return getComputedStyle(document.body).fontFamily || getComputedStyle(document.documentElement).fontFamily || '';
-  }
-
-  function isEditableTarget(el) {
-    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
-    const tag = el.tagName;
-    return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
   }
 
   function extractSnFromElement(el) {
@@ -506,7 +786,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     let kind = 'chat';
     if (isArchive) kind = 'archive';
     else if (isFavorites) kind = 'favorite';
-    else if (sn.endsWith('@chat.agent')) kind = 'group';
+    else kind = inferKind(sn, '', { name });
 
     return {
       sn,
@@ -517,6 +797,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       mentioned,
       archived: false,
       muted: false,
+      bot: kind === 'bot',
+      official: false,
+      about: '',
+      membersCount: 0,
       active,
       avatar: avatar.url,
       kind,
@@ -590,7 +874,176 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return items;
   }
 
-  // Unified chat list: API event-stream index (ALL chats, exact unreads/archive) enriched with live DOM refs.
+  // Live VK Teams Workspace Map scanner: discovers the actual navigation rail, folders,
+  // sections (Chats, Calls, Contacts, Tasks, Calendar, Mail, Services, Settings), and create actions.
+  function scanWorkspaceMap(allChats = []) {
+    const entries = [];
+    const seen = new Set();
+    const addEntry = (entry) => {
+      const key = `${entry.mapGroup}:${normalizeText(entry.name)}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      entries.push(entry);
+    };
+
+    // 1. Live DOM scan of navigation rail, header, and folder tabs
+    const navSelector = 'nav a, nav button, [role="navigation"] a, [role="navigation"] button, [role="tablist"] [role="tab"], [class*="sidebar" i] button, [class*="sidebar" i] a, [class*="nav" i] button, [class*="nav" i] a, [class*="folder" i] button, [class*="folder" i] [role="tab"], [class*="rail" i] button, [class*="rail" i] a';
+    for (const el of document.querySelectorAll(navSelector)) {
+      if (!el.isConnected || el.closest('.vk-quick-switcher-host, .vk-custom-emoji-picker') || el.closest(MESSAGE_SELECTOR)) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 18 || rect.height < 18) continue;
+      if (rect.left > window.innerWidth * 0.45 && rect.top > 84) continue;
+
+      const rawLabel = (
+        el.getAttribute('aria-label')
+        || el.getAttribute('title')
+        || el.getAttribute('data-tooltip')
+        || el.textContent
+        || ''
+      ).replace(/\s+/g, ' ').trim();
+      if (!rawLabel || rawLabel.length > 48 || /^\d+$/.test(rawLabel)) continue;
+      // Strip trailing badge numbers like "Chats 4"
+      const label = rawLabel.replace(/\s+\d+\+?$/, '').trim();
+      if (!label) continue;
+
+      const matchedSection = MAP_SECTION_PATTERNS.find((p) => p.re.test(label));
+      const { unread } = extractUnread(el);
+      const active = ACTIVE_ITEM_RE.test(String(el.className || ''))
+        || el.getAttribute('aria-selected') === 'true'
+        || el.getAttribute('aria-current') === 'page'
+        || el.getAttribute('aria-current') === 'true';
+
+      if (matchedSection) {
+        addEntry({
+          id: `map:${matchedSection.id}`,
+          name: matchedSection.label,
+          subtitle: `${label}${active ? ' · Current section' : ' · Open section'}`,
+          kind: 'map',
+          mapGroup: matchedSection.group,
+          mapIcon: matchedSection.icon,
+          unread,
+          active,
+          run: () => clickChatElement(el),
+        });
+      } else if (el.getAttribute('role') === 'tab' || /folder|tab/i.test(String(el.className || ''))) {
+        addEntry({
+          id: `map:folder:${normalizeText(label)}`,
+          name: label,
+          subtitle: active ? 'Active chat folder' : 'Switch chat folder',
+          kind: 'map',
+          mapGroup: 'Folders',
+          mapIcon: 'folder',
+          unread,
+          active,
+          run: () => clickChatElement(el),
+        });
+      }
+    }
+
+    // 2. API-discovered folders not already listed
+    for (const folder of apiFolders.values()) {
+      addEntry({
+        id: `map:api-folder:${folder.id}`,
+        name: folder.name,
+        subtitle: folder.count ? `${folder.count} chats in folder` : 'VK Teams folder',
+        kind: 'map',
+        mapGroup: 'Folders',
+        mapIcon: 'folder',
+        run: () => {
+          const domFolder = [...document.querySelectorAll('[role="tab"], [class*="folder" i] button')].find(
+            (b) => normalizeText(b.textContent) === normalizeText(folder.name),
+          );
+          if (domFolder) clickChatElement(domFolder);
+          else showToast(`Folder "${folder.name}"`);
+        },
+      });
+    }
+
+    // 3. Built-in high-value workspace destinations (always available)
+    const unreadCount = allChats.filter(isRealUnread).length;
+    const botCount = allChats.filter((c) => !c.archived && isBotOrService(c)).length;
+    const archCount = allChats.filter((c) => c.archived || c.kind === 'archive').length;
+
+    addEntry({
+      id: 'map:favorites',
+      name: 'Favorites / Saved Messages',
+      subtitle: 'Jump to your personal notes & bookmarks',
+      kind: 'map',
+      mapGroup: 'Views',
+      mapIcon: 'favorite',
+      run: () => openFavorites(),
+    });
+    addEntry({
+      id: 'map:unread-view',
+      name: 'Unread Inbox',
+      subtitle: unreadCount ? `${unreadCount} unread non-archived chat${unreadCount === 1 ? '' : 's'}` : 'All caught up',
+      kind: 'map',
+      mapGroup: 'Views',
+      mapIcon: 'chat',
+      unread: unreadCount,
+      switchTab: 'unread',
+    });
+    addEntry({
+      id: 'map:bots-view',
+      name: 'Bots & Service Chats',
+      subtitle: botCount ? `${botCount} bot${botCount === 1 ? '' : 's'} & automated services indexed` : 'Filter bots, alerts & service desks',
+      kind: 'map',
+      mapGroup: 'Views',
+      mapIcon: 'bot',
+      switchTab: 'bots',
+    });
+    addEntry({
+      id: 'map:people-view',
+      name: 'People & Company Directory',
+      subtitle: 'Search colleagues & contacts across VK Teams',
+      kind: 'map',
+      mapGroup: 'Views',
+      mapIcon: 'person',
+      switchTab: 'people',
+    });
+    addEntry({
+      id: 'map:archive-view',
+      name: 'Archived Chats',
+      subtitle: archCount ? `${archCount} archived chat${archCount === 1 ? '' : 's'}` : 'Browse archived dialogs',
+      kind: 'map',
+      mapGroup: 'Views',
+      mapIcon: 'archive',
+      switchTab: 'archived',
+    });
+    addEntry({
+      id: 'map:global-search',
+      name: 'VK Teams Native Search',
+      subtitle: 'Focus the built-in global message & file search bar',
+      kind: 'map',
+      mapGroup: 'Tools',
+      mapIcon: 'search',
+      run: () => {
+        if (!populateNativeSearch('')) showToast('Native search box not found');
+      },
+    });
+    addEntry({
+      id: 'map:sync-index',
+      name: 'Re-scan & Sync Full Chat Index',
+      subtitle: `Indexed ${apiChats.size} chats · Re-read local cache & resolve names`,
+      kind: 'map',
+      mapGroup: 'Tools',
+      mapIcon: 'map',
+      run: () => void forceFullResync(),
+    });
+    addEntry({
+      id: 'map:ext-settings',
+      name: 'Extension Settings',
+      subtitle: 'Configure servers, Shortcuts, and Appearance',
+      kind: 'map',
+      mapGroup: 'Tools',
+      mapIcon: 'settings',
+      run: () => openExtensionSettings(),
+    });
+
+    return entries;
+  }
+
+  // Unified chat list: API event-stream + harvested cache index enriched with live DOM refs.
   function collectAllChats(sidebarSnapshot) {
     const sidebar = sidebarSnapshot ?? scanSidebarChats();
     const byKey = new Map();
@@ -601,14 +1054,30 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       mruRank.set(key, MRU_LIMIT - idx);
     });
 
-    // 1. Authoritative API chat index (all chats across the account)
+    // 1. Authoritative API + cache chat index (all chats across the account)
     for (const entry of apiChats.values()) {
       const unread = entry.unread || 0;
       const mentioned = (entry.mentions || 0) > 0;
+      const rawName = entry.name || personNames.get(entry.sn) || entry.sn;
+      const kind = entry.kind || inferKind(entry.sn, entry.chatType || '', entry);
+      const bot = Boolean(entry.bot || kind === 'bot' || isBotOrService(entry));
+      const infoParts = [];
+      if (entry.lastText) {
+        infoParts.push(entry.lastText);
+      } else {
+        if (entry.membersCount > 0) infoParts.push(`${entry.membersCount} members`);
+        if (entry.about) infoParts.push(entry.about);
+        else if (entry.sn && entry.sn !== rawName) infoParts.push(entry.sn);
+      }
       const item = {
         sn: entry.sn,
-        name: entry.name || personNames.get(entry.sn) || entry.sn,
-        subtitle: entry.lastText || (entry.sn !== entry.name ? entry.sn : ''),
+        name: rawName,
+        subtitle: infoParts.join(' · '),
+        about: entry.about || '',
+        membersCount: entry.membersCount || 0,
+        bot,
+        official: Boolean(entry.official),
+        folder: entry.folder || '',
         time: formatUnixTime(entry.lastAt),
         lastAt: entry.lastAt || 0,
         lastMsgId: entry.lastMsgId || '',
@@ -620,26 +1089,33 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         pinned: Boolean(entry.pinned),
         active: Boolean(currentChat?.sn && entry.sn === currentChat.sn),
         avatar: '',
-        kind: entry.kind || inferKind(entry.sn, ''),
+        kind: bot ? 'bot' : kind,
         source: 'api',
         el: null,
         mruBoost: mruRank.get(entry.sn) ?? 0,
       };
       byKey.set(entry.sn, item);
-      byName.set(normalizeText(item.name), item);
+      if (rawName && !isUnresolvedName(item)) byName.set(normalizeText(rawName), item);
     }
 
-    // 2. Merge live visible sidebar DOM chats (attaches direct clickable DOM element & avatar)
+    // 2. Merge live visible sidebar DOM chats (attaches direct clickable DOM element, real visible name & avatar)
     for (const domChat of sidebar) {
       const normName = normalizeText(domChat.name);
       const existing = (domChat.sn && byKey.get(domChat.sn)) || byName.get(normName);
       if (existing) {
         existing.el = domChat.el;
+        if (domChat.name && isUnresolvedName(existing)) {
+          existing.name = domChat.name;
+          const stored = existing.sn ? apiChats.get(existing.sn) : null;
+          if (stored && isUnresolvedName(stored)) {
+            stored.name = domChat.name;
+            schedulePersistIndex();
+          }
+        }
         if (domChat.avatar && !existing.avatar) existing.avatar = domChat.avatar;
         if (domChat.active) existing.active = true;
         if (!existing.subtitle && domChat.subtitle) existing.subtitle = domChat.subtitle;
         if (!existing.time && domChat.time) existing.time = domChat.time;
-        // If API hasn't delivered a count yet, trust live DOM badge
         if (!hasApiSnapshot && domChat.unread > existing.unread) existing.unread = domChat.unread;
         if (domChat.mentioned) existing.mentioned = true;
       } else {
@@ -650,6 +1126,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           lastMsgId: '',
           attention: false,
           pinned: false,
+          folder: '',
           mruBoost: mruRank.get(key) ?? 0,
         });
       }
@@ -663,6 +1140,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           sn: entry.sn,
           name: entry.name,
           subtitle: entry.subtitle || entry.sn || '',
+          about: '',
+          membersCount: 0,
+          bot: entry.kind === 'bot',
+          official: false,
+          folder: '',
           time: '',
           lastAt: 0,
           lastMsgId: '',
@@ -715,7 +1197,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   function recordVisit(chat) {
-    if (!chat || (!chat.sn && !chat.name) || chat.kind === 'archive') return;
+    if (!chat || (!chat.sn && !chat.name) || chat.kind === 'archive' || chat.kind === 'map' || chat.kind === 'command') return;
     const key = chat.sn || `name:${normalizeText(chat.name)}`;
     const prevKey = currentChat ? (currentChat.sn || `name:${normalizeText(currentChat.name)}`) : '';
     if (prevKey && prevKey !== key) {
@@ -723,7 +1205,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     }
     currentChat = {
       sn: chat.sn || '',
-      name: chat.name || chat.sn,
+      name: formatDisplayTitle(chat) || chat.sn,
       subtitle: chat.subtitle || '',
       kind: chat.kind || (chat.sn?.endsWith('@chat.agent') ? 'group' : 'chat'),
       ts: Date.now(),
@@ -846,12 +1328,12 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         scheduleFocusComposer(120);
         return true;
       }
-      if (populateNativeSearch(item.name || item.sn)) {
-        showToast(`Searching "${item.name}" in VK Teams`);
+      if (populateNativeSearch(formatDisplayTitle(item) || item.sn)) {
+        showToast(`Searching "${formatDisplayTitle(item)}" in VK Teams`);
         return true;
       }
     }
-    showToast(`Could not open "${item.name || item.sn}"`);
+    showToast(`Could not open "${formatDisplayTitle(item) || item.sn}"`);
     return false;
   }
 
@@ -871,7 +1353,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     else nextIdx = (activeIdx + direction + chats.length) % chats.length;
     const target = chats[nextIdx];
     navigateToChat(target);
-    showToast(`${target.name}${target.unread ? ` (${target.unread})` : ''}`);
+    showToast(`${formatDisplayTitle(target)}${target.unread ? ` (${target.unread})` : ''}`);
     return true;
   }
 
@@ -889,17 +1371,18 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return false;
   }
 
-  async function markCurrentRead() {
-    const active = getActiveChatRecord();
-    if (!active?.sn || !rapi?.markChatRead) {
-      showToast('Open a chat first to mark it read');
+  async function markChatReadAction(chat) {
+    const target = chat || getActiveChatRecord();
+    if (!target?.sn || !rapi?.markChatRead) {
+      showToast('Open or select a chat first');
       return;
     }
-    const res = await rapi.markChatRead(active.sn, active.lastMsgId);
+    const res = await rapi.markChatRead(target.sn, target.lastMsgId);
     if (res.ok) {
-      const rec = apiChats.get(active.sn);
+      const rec = apiChats.get(target.sn);
       if (rec) { rec.unread = 0; rec.attention = false; rec.mentions = 0; schedulePersistIndex(); }
-      showToast(`Marked "${active.name || active.sn}" as read`);
+      if (modal?.refresh) modal.refresh();
+      showToast(`Marked "${formatDisplayTitle(target)}" as read`);
     } else {
       showToast(res.error || 'Could not mark chat as read');
     }
@@ -923,41 +1406,58 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }
     }));
     schedulePersistIndex();
+    if (modal?.refresh) modal.refresh();
     showToast(`Marked ${done} of ${unreads.length} chats as read`);
   }
 
-  async function toggleMuteCurrent() {
-    const active = getActiveChatRecord();
-    if (!active?.sn || !rapi?.setChatMuted) {
-      showToast('Open a chat first to mute/unmute');
+  async function toggleMuteAction(chat) {
+    const target = chat || getActiveChatRecord();
+    if (!target?.sn || !rapi?.setChatMuted) {
+      showToast('Open or select a chat first');
       return;
     }
-    const nextMuted = !active.muted;
-    const res = await rapi.setChatMuted(active.sn, nextMuted);
+    const nextMuted = !target.muted;
+    const res = await rapi.setChatMuted(target.sn, nextMuted);
     if (res.ok) {
-      const rec = apiChats.get(active.sn);
+      const rec = apiChats.get(target.sn);
       if (rec) { rec.muted = nextMuted; schedulePersistIndex(); }
-      showToast(`${nextMuted ? 'Muted' : 'Unmuted'} "${active.name || active.sn}"`);
+      if (modal?.refresh) modal.refresh();
+      showToast(`${nextMuted ? 'Muted' : 'Unmuted'} "${formatDisplayTitle(target)}"`);
     } else {
       showToast(res.error || 'Could not update mute state');
     }
   }
 
-  async function toggleArchiveCurrent() {
-    const active = getActiveChatRecord();
-    if (!active?.sn || !rapi?.setChatArchived) {
-      showToast('Open a chat first to archive/unarchive');
+  async function toggleArchiveAction(chat) {
+    const target = chat || getActiveChatRecord();
+    if (!target?.sn || !rapi?.setChatArchived) {
+      showToast('Open or select a chat first');
       return;
     }
-    const nextArchived = !active.archived;
-    const res = await rapi.setChatArchived(active.sn, nextArchived);
+    const nextArchived = !target.archived;
+    const res = await rapi.setChatArchived(target.sn, nextArchived);
     if (res.ok) {
-      const rec = apiChats.get(active.sn);
+      const rec = apiChats.get(target.sn);
       if (rec) { rec.archived = nextArchived; schedulePersistIndex(); }
-      showToast(`${nextArchived ? 'Archived' : 'Unarchived'} "${active.name || active.sn}"`);
+      if (modal?.refresh) modal.refresh();
+      showToast(`${nextArchived ? 'Archived' : 'Unarchived'} "${formatDisplayTitle(target)}"`);
     } else {
       showToast(res.error || 'Could not update archive state');
     }
+  }
+
+  async function forceFullResync() {
+    showToast('Syncing chats, archive & resolving names…');
+    archiveSynced = false;
+    await Promise.all([
+      harvestPageStorage({ budgetMs: 600 }),
+      syncArchiveFromRapi(),
+    ]);
+    const unresolved = [...apiChats.values()].filter(isUnresolvedName);
+    for (const c of unresolved) resolvedAttempted.delete(c.sn);
+    enqueueResolve(unresolved, { limit: 60 });
+    if (modal?.refresh) modal.refresh();
+    showToast(`Indexed ${apiChats.size} chats${unresolved.length ? ` · resolving ${Math.min(60, unresolved.length)} names` : ''}`);
   }
 
   function openFavorites() {
@@ -970,12 +1470,12 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     else showToast('Favorites chat not indexed yet');
   }
 
-  async function copyCurrentChatLink() {
+  async function copyText(text, label = 'Copied') {
     try {
-      await navigator.clipboard.writeText(location.href);
-      showToast('Copied chat link to clipboard');
+      await navigator.clipboard.writeText(text);
+      showToast(label);
     } catch {
-      showToast('Could not copy link');
+      showToast('Could not copy to clipboard');
     }
   }
 
@@ -989,7 +1489,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
   function buildCommands() {
     const active = getActiveChatRecord();
-    const activeLabel = active?.name ? ` (${active.name})` : '';
+    const activeLabel = active?.name ? ` (${formatDisplayTitle(active)})` : '';
     return [
       {
         id: 'cmd:next-unread',
@@ -1021,7 +1521,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         subtitle: 'Clear unread counter via VK Teams API (setDlgState)',
         shortcut: '',
         kind: 'command',
-        run: () => void markCurrentRead(),
+        run: () => void markChatReadAction(active),
       },
       {
         id: 'cmd:mark-all-read',
@@ -1037,7 +1537,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         subtitle: 'Toggle notifications for the active chat',
         shortcut: '',
         kind: 'command',
-        run: () => void toggleMuteCurrent(),
+        run: () => void toggleMuteAction(active),
       },
       {
         id: 'cmd:toggle-archive',
@@ -1045,7 +1545,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         subtitle: 'Move the active chat to or from Archive',
         shortcut: '',
         kind: 'command',
-        run: () => void toggleArchiveCurrent(),
+        run: () => void toggleArchiveAction(active),
       },
       {
         id: 'cmd:favorites',
@@ -1061,7 +1561,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         subtitle: 'Copy the current VK Teams URL to clipboard',
         shortcut: '',
         kind: 'command',
-        run: () => void copyCurrentChatLink(),
+        run: () => void copyText(location.href, 'Copied chat link'),
       },
       {
         id: 'cmd:focus-composer',
@@ -1072,9 +1572,17 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         run: () => focusComposer(),
       },
       {
+        id: 'cmd:sync-index',
+        name: 'Sync & resolve all chats (IndexedDB + RAPI)',
+        subtitle: 'Re-harvest local cache, sync archive, and resolve @chat.agent names',
+        shortcut: '',
+        kind: 'command',
+        run: () => void forceFullResync(),
+      },
+      {
         id: 'cmd:sync-reload',
-        name: 'Sync full chat list (reload VK Teams tab)',
-        subtitle: 'Captures complete buddylist + unread counts on load',
+        name: 'Reload VK Teams tab (fresh session sync)',
+        subtitle: 'Captures fresh full buddylist + unread counts from server',
         shortcut: '',
         kind: 'command',
         run: () => location.reload(),
@@ -1104,7 +1612,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       if (toastEl) toastEl.style.opacity = '0';
-    }, 2000);
+    }, 2200);
   }
 
   function switcherStyles() {
@@ -1118,7 +1626,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         z-index: 10001;
         display: grid;
         place-items: start center;
-        padding: clamp(20px, 9vh, 84px) clamp(8px, 2.5vw, 24px) 20px;
+        padding: clamp(16px, 7vh, 72px) clamp(8px, 2.5vw, 24px) 16px;
         background: rgba(16, 22, 32, .34);
         backdrop-filter: blur(3px);
         color-scheme: light;
@@ -1129,11 +1637,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         --hover: #f1f5fa;
         --selected: #e8f2fe;
         --text: #1d2126;
-        --muted: #7f8a98;
+        --muted: #768291;
         --sep: #e6e9ee;
         --accent: #3584e4;
         --accent-soft: #edf4fd;
         --icon-bg: #eef4fc;
+        --bot-bg: #efeafd;
+        --bot-fg: #6b4ce6;
         --ok: #2c9647;
         --muted-pill: #a9b3c0;
         --mark-bg: rgba(53, 132, 228, .18);
@@ -1157,6 +1667,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         --accent: #4c97f0;
         --accent-soft: rgba(76, 151, 240, .18);
         --icon-bg: rgba(76, 151, 240, .16);
+        --bot-bg: rgba(139, 111, 247, .2);
+        --bot-fg: #b19cff;
         --ok: #4cc46b;
         --muted-pill: #516175;
         --mark-bg: rgba(76, 151, 240, .28);
@@ -1171,8 +1683,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         to { opacity: 1; transform: none; }
       }
       .dialog {
-        width: min(700px, 100%);
-        max-height: min(640px, calc(100dvh - 48px));
+        width: min(740px, 100%);
+        max-height: min(680px, calc(100dvh - 36px));
         display: flex;
         flex-direction: column;
         border-radius: 14px;
@@ -1187,7 +1699,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 14px 18px;
+        padding: 13px 18px;
         border-bottom: 1px solid var(--sep);
       }
       .search-icon {
@@ -1218,14 +1730,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         border-radius: 50%;
         background: var(--accent);
         flex: none;
-        opacity: .8;
+        opacity: .85;
       }
 
       .tabs {
         display: flex;
         align-items: center;
-        gap: 4px;
-        padding: 0 16px;
+        gap: 2px;
+        padding: 0 14px;
         border-bottom: 1px solid var(--sep);
         background: var(--bg);
         overflow-x: auto;
@@ -1239,9 +1751,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         background: transparent;
         color: var(--muted);
         font: inherit;
-        font-size: 13.5px;
+        font-size: 13px;
         font-weight: 500;
-        padding: 10px 12px 9px;
+        padding: 9px 11px 8px;
         cursor: pointer;
         white-space: nowrap;
         display: inline-flex;
@@ -1256,19 +1768,23 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }
       .tab-count {
         padding: 0 6px;
-        min-width: 19px;
-        height: 19px;
+        min-width: 18px;
+        height: 18px;
         border-radius: 999px;
         background: var(--accent-soft);
         color: var(--accent);
-        font-size: 11.5px;
+        font-size: 11px;
         font-weight: 650;
         display: inline-flex;
         align-items: center;
         justify-content: center;
       }
+      .tab-count.subtle {
+        background: var(--surface-alt);
+        color: var(--muted);
+      }
 
-      .sync-bar {
+      .sync-bar, .map-stats {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -1279,6 +1795,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         font-size: 12px;
         color: var(--text);
       }
+      .map-stats {
+        background: var(--surface-alt);
+        color: var(--muted);
+      }
+      .map-stats strong { color: var(--text); font-weight: 600; }
       .sync-btn {
         appearance: none;
         border: 0;
@@ -1294,18 +1815,26 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       .list {
         flex: 1;
         min-height: 160px;
-        max-height: min(468px, 58dvh);
+        max-height: min(440px, 52dvh);
         overflow-y: auto;
         overscroll-behavior: contain;
-        padding: 8px;
+        padding: 6px 8px;
         scrollbar-width: thin;
         contain: layout style;
+      }
+      .group-label {
+        padding: 8px 12px 4px;
+        font-size: 11px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
       }
       .item {
         display: flex;
         align-items: center;
         gap: 12px;
-        padding: 9px 12px;
+        padding: 8px 12px;
         border-radius: 10px;
         cursor: pointer;
         min-width: 0;
@@ -1323,9 +1852,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         place-items: center;
         background: var(--icon-bg);
         color: var(--accent);
-        font-size: 13.5px;
+        font-size: 13px;
         font-weight: 650;
         overflow: hidden;
+      }
+      .avatar.bot {
+        background: var(--bot-bg);
+        color: var(--bot-fg);
       }
       .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
       .avatar svg { width: 18px; height: 18px; display: block; }
@@ -1338,8 +1871,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }
       .item-top {
         display: flex;
-        align-items: baseline;
-        gap: 8px;
+        align-items: center;
+        gap: 6px;
         min-width: 0;
       }
       .item-title {
@@ -1368,7 +1901,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       .item-right {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 7px;
         flex: none;
       }
       .item-time {
@@ -1397,8 +1930,17 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         border-radius: 6px;
         background: var(--surface-alt);
         color: var(--muted);
-        font-size: 11.5px;
-        font-weight: 500;
+        font-size: 11px;
+        font-weight: 550;
+        flex: none;
+      }
+      .source-tag.bot {
+        background: var(--bot-bg);
+        color: var(--bot-fg);
+      }
+      .source-tag.accent {
+        background: var(--accent-soft);
+        color: var(--accent);
       }
       .kbd {
         display: inline-flex;
@@ -1416,27 +1958,108 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       .num-hint { display: none; }
       .dialog[data-mode="normal"] .num-hint { display: inline-flex; }
 
+      .load-more-row {
+        padding: 8px 12px;
+        text-align: center;
+      }
+      .load-more-btn {
+        appearance: none;
+        border: 1px solid var(--sep);
+        background: var(--surface-alt);
+        color: var(--accent);
+        font: 550 12.5px/1.2 inherit;
+        padding: 6px 14px;
+        border-radius: 8px;
+        cursor: pointer;
+      }
+      .load-more-btn:hover { background: var(--hover); }
+
       .empty {
-        padding: 40px 16px;
+        padding: 36px 16px;
         text-align: center;
         color: var(--muted);
         font-size: 13.5px;
       }
 
+      /* Live Info Inspector */
+      .inspector {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 9px 16px;
+        border-top: 1px solid var(--sep);
+        background: var(--bg);
+        min-height: 44px;
+      }
+      .inspector-main {
+        flex: 1;
+        min-width: 0;
+        display: grid;
+        gap: 2px;
+      }
+      .inspector-top {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 6px;
+        font-size: 12px;
+        color: var(--muted);
+      }
+      .inspector-id {
+        font: 500 11.5px/1.2 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        color: var(--text);
+        opacity: .85;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        max-width: 280px;
+      }
+      .inspector-about {
+        font-size: 12px;
+        color: var(--muted);
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .inspector-actions {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex: none;
+      }
+      .chip-btn {
+        appearance: none;
+        border: 1px solid var(--sep);
+        background: var(--surface-alt);
+        color: var(--text);
+        font: 500 11.5px/1.2 inherit;
+        padding: 4px 9px;
+        border-radius: 7px;
+        cursor: pointer;
+        white-space: nowrap;
+      }
+      .chip-btn:hover {
+        background: var(--hover);
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+
       .help-panel {
-        padding: 12px 18px;
+        padding: 11px 16px;
         border-top: 1px solid var(--sep);
         background: var(--surface-alt);
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 7px 20px;
-        font-size: 12.5px;
+        gap: 6px 20px;
+        font-size: 12px;
       }
-      @media (max-width: 560px) {
+      @media (max-width: 580px) {
         .help-panel { grid-template-columns: 1fr; }
-        .search-bar { padding: 12px 14px; }
-        .item { padding: 8px 10px; gap: 10px; }
+        .search-bar { padding: 11px 14px; }
+        .item { padding: 7px 10px; gap: 10px; }
         .avatar { width: 34px; height: 34px; }
+        .inspector { flex-direction: column; align-items: stretch; gap: 8px; }
       }
       .help-row {
         display: flex;
@@ -1452,18 +2075,24 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         align-items: center;
         justify-content: space-between;
         gap: 10px;
-        padding: 9px 16px;
+        padding: 8px 16px;
         border-top: 1px solid var(--sep);
         background: var(--surface-alt);
         font-size: 12px;
         color: var(--muted);
       }
-      .status-left {
+      .status-left, .status-right {
         display: flex;
         align-items: center;
-        gap: 9px;
+        gap: 8px;
         min-width: 0;
-        overflow: hidden;
+      }
+      .status-left { overflow: hidden; }
+      .status-right { flex: none; }
+      .status-count {
+        font-size: 11.5px;
+        color: var(--muted);
+        white-space: nowrap;
       }
       .mode-pill {
         flex: none;
@@ -1486,7 +2115,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         overflow: hidden;
         text-overflow: ellipsis;
       }
-      .help-btn {
+      .icon-btn {
         appearance: none;
         border: 0;
         background: transparent;
@@ -1500,8 +2129,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         cursor: pointer;
         flex: none;
       }
-      .help-btn:hover { background: var(--hover); color: var(--text); }
-      .help-btn svg { width: 16px; height: 16px; display: block; }
+      .icon-btn:hover, .icon-btn[aria-pressed="true"] {
+        background: var(--hover);
+        color: var(--accent);
+      }
+      .icon-btn svg { width: 16px; height: 16px; display: block; }
     `);
     return styles;
   }
@@ -1549,8 +2181,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     dialog.setAttribute('aria-label', 'Quick Switcher');
     dialog.dataset.mode = 'insert';
 
-    // Prevent clicking tabs/rows/buttons inside the dialog from stealing focus from <input>.
-    // This fixes both click-inside-dialog handling AND keeps Vimium paused during mouse clicks.
+    // Keep focus on <input> across all mouse clicks inside dialog so Vimium stays dormant.
     dialog.addEventListener('pointerdown', (e) => {
       if (e.target !== input) e.preventDefault();
     });
@@ -1564,7 +2195,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const input = document.createElement('input');
     input.className = 'search-input';
     input.type = 'text';
-    input.placeholder = 'Jump to chat, @people, !unread, or >command…';
+    input.placeholder = 'Search all chats, @people, ~bots, #groups, /map, !unread, >cmd…';
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.value = initialQuery;
@@ -1584,6 +2215,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const unreadBadge = document.createElement('span');
     unreadBadge.className = 'tab-count';
     unreadBadge.hidden = true;
+    const botsBadge = document.createElement('span');
+    botsBadge.className = 'tab-count subtle';
+    botsBadge.hidden = true;
     for (const tab of TABS) {
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -1592,28 +2226,39 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       btn.setAttribute('aria-selected', String(tab.id === initialTab));
       btn.textContent = tab.label;
       if (tab.id === 'unread') btn.append(unreadBadge);
+      if (tab.id === 'bots') btn.append(botsBadge);
       btn.addEventListener('click', () => setTab(tab.id));
       tabsEl.append(btn);
       tabButtons.set(tab.id, btn);
     }
 
-    // One-time sync banner when injected into an already-open tab before initial buddylist
+    // One-time sync banner when no API/cache chats have arrived yet
     const syncBar = document.createElement('div');
     syncBar.className = 'sync-bar';
     syncBar.hidden = true;
     const syncText = document.createElement('span');
-    syncText.textContent = 'Showing visible chats only. Reload this tab once to index all chats & exact unreads.';
+    syncText.textContent = 'Showing visible chats only. Sync cache or reload tab once to index all chats.';
     const syncBtn = document.createElement('button');
     syncBtn.type = 'button';
     syncBtn.className = 'sync-btn';
-    syncBtn.textContent = 'Reload tab';
-    syncBtn.addEventListener('click', () => location.reload());
+    syncBtn.textContent = 'Sync now';
+    syncBtn.addEventListener('click', () => void forceFullResync());
     syncBar.append(syncText, syncBtn);
+
+    // Workspace stats strip (shown on Map tab)
+    const mapStatsEl = document.createElement('div');
+    mapStatsEl.className = 'map-stats';
+    mapStatsEl.hidden = true;
 
     // List
     const listEl = document.createElement('div');
     listEl.className = 'list';
     listEl.setAttribute('role', 'listbox');
+
+    // Live Info Inspector
+    const inspectorEl = document.createElement('div');
+    inspectorEl.className = 'inspector';
+    inspectorEl.hidden = !inspectorOpen;
 
     // Help cheatsheet
     const helpEl = document.createElement('div');
@@ -1623,9 +2268,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       ['Move down / up', 'Ctrl+J/K or j/k'],
       ['Top / bottom (Normal)', 'gg / G'],
       ['Half-page down / up', 'Ctrl+D / Ctrl+U'],
-      ['Switch scope', 'Tab / h l'],
-      ['Insert ↔ Normal', 'Esc / Ctrl+[ / i'],
-      ['Jump to #1–9 (Normal)', '1–9'],
+      ['Switch tab', 'Tab / h l / u p b m'],
+      ['Prefix filters', '@ ! ~ # / >'],
+      ['Toggle Info Inspector', 'Ctrl+I'],
       ['Next / prev unread', 'Alt+Shift+J/K or ↓/↑'],
       ['Previous chat', 'Alt+Shift+H'],
     ];
@@ -1655,20 +2300,40 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const statusHint = document.createElement('span');
     statusHint.className = 'status-hint';
     statusLeft.append(modePill, pendingKeyEl, statusHint);
+
+    const statusRight = document.createElement('div');
+    statusRight.className = 'status-right';
+    const statusCount = document.createElement('span');
+    statusCount.className = 'status-count';
+    const infoBtn = document.createElement('button');
+    infoBtn.type = 'button';
+    infoBtn.className = 'icon-btn';
+    infoBtn.title = 'Toggle Info Inspector (Ctrl+I)';
+    infoBtn.setAttribute('aria-label', 'Toggle Info Inspector');
+    infoBtn.setAttribute('aria-pressed', String(inspectorOpen));
+    infoBtn.append(createSvg(ICONS.info));
+    infoBtn.addEventListener('click', () => {
+      inspectorOpen = !inspectorOpen;
+      infoBtn.setAttribute('aria-pressed', String(inspectorOpen));
+      void api.storage?.local?.set({ [INSPECTOR_KEY]: inspectorOpen }).catch?.(() => {});
+      renderInspector();
+    });
     const helpBtn = document.createElement('button');
     helpBtn.type = 'button';
-    helpBtn.className = 'help-btn';
+    helpBtn.className = 'icon-btn';
     helpBtn.title = 'Keyboard shortcuts (?)';
     helpBtn.setAttribute('aria-label', 'Toggle keyboard shortcuts');
     helpBtn.append(createSvg(ICONS.help));
     helpBtn.addEventListener('click', () => {
       helpEl.hidden = !helpEl.hidden;
     });
-    statusline.append(statusLeft, helpBtn);
+    statusRight.append(statusCount, infoBtn, helpBtn);
+    statusline.append(statusLeft, statusRight);
 
-    dialog.append(searchBar, tabsEl, syncBar, listEl, helpEl, statusline);
+    dialog.append(searchBar, tabsEl, syncBar, mapStatsEl, listEl, inspectorEl, helpEl, statusline);
     root.append(dialog);
 
+    // Close ONLY when clicking outside the dialog (composedPath handles Shadow DOM retargeting).
     host.addEventListener('pointerdown', (e) => {
       if (!e.composedPath().includes(dialog)) closeModal({ restoreFocus: true });
     });
@@ -1677,9 +2342,12 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     let mode = 'insert';
     let activeTab = initialTab;
     let selectedIndex = 0;
+    let renderedCount = 0;
+    let rowElements = [];
     let pendingG = false;
     let pendingGTimer = 0;
     let sidebarChats = scanSidebarChats();
+    let workspaceMap = [];
     let remoteResults = [];
     let remoteQuery = '';
     let remoteTimer = 0;
@@ -1701,8 +2369,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       dialog.dataset.mode = mode;
       modePill.textContent = mode === 'normal' ? 'NORMAL' : 'INSERT';
       statusHint.textContent = mode === 'normal'
-        ? 'j/k move · gg/G ends · 1-9 jump · i search · ? keys · q close'
-        : '^J/^K move · ↵ open · Tab scope · Esc normal';
+        ? 'j/k move · gg/G ends · 1-9 jump · u/p/b/m tabs · i search · q close'
+        : '^J/^K move · ↵ open · Tab scope · ^I info · Esc normal';
       input.focus({ preventScroll: true });
     }
 
@@ -1718,69 +2386,126 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
     function parseQuery(raw) {
       const trimmed = raw.trim();
-      if (trimmed.startsWith('>')) return { effectiveTab: 'commands', text: trimmed.slice(1).trim() };
-      if (trimmed.startsWith('@')) return { effectiveTab: 'people', text: trimmed.slice(1).trim() };
-      if (trimmed.startsWith('!')) return { effectiveTab: 'unread', text: trimmed.slice(1).trim() };
-      return { effectiveTab: activeTab, text: trimmed };
+      if (trimmed.startsWith('>')) return { effectiveTab: 'commands', groupFilter: false, text: trimmed.slice(1).trim() };
+      if (trimmed.startsWith('@')) return { effectiveTab: 'people', groupFilter: false, text: trimmed.slice(1).trim() };
+      if (trimmed.startsWith('!')) return { effectiveTab: 'unread', groupFilter: false, text: trimmed.slice(1).trim() };
+      if (trimmed.startsWith('~')) return { effectiveTab: 'bots', groupFilter: false, text: trimmed.slice(1).trim() };
+      if (trimmed.startsWith('/')) return { effectiveTab: 'map', groupFilter: false, text: trimmed.slice(1).trim() };
+      if (trimmed.startsWith('#')) return { effectiveTab: 'all', groupFilter: true, text: trimmed.slice(1).trim() };
+      return { effectiveTab: activeTab, groupFilter: false, text: trimmed };
+    }
+
+    function updateMapStats(allChats) {
+      const total = allChats.length;
+      const groups = allChats.filter((c) => !c.archived && (c.kind === 'group' || c.kind === 'channel')).length;
+      const bots = allChats.filter((c) => !c.archived && isBotOrService(c)).length;
+      const unread = allChats.filter(isRealUnread).length;
+      const archived = allChats.filter((c) => c.archived || c.kind === 'archive').length;
+      const endpoint = rapi?.resolveEndpoint?.();
+
+      const left = document.createElement('span');
+      const strong = document.createElement('strong');
+      strong.textContent = `${total} chats`;
+      left.append(strong, document.createTextNode(` · ${groups} groups · ${bots} bots · ${unread} unread · ${archived} archived`));
+
+      const right = document.createElement('span');
+      let hostLabel = INSTANCE;
+      if (endpoint?.url) {
+        try { hostLabel = `${new URL(endpoint.url).hostname} · v${endpoint.version}`; } catch { hostLabel = endpoint.url; }
+      }
+      right.textContent = hostLabel;
+
+      mapStatsEl.replaceChildren(left, right);
     }
 
     function computeItems() {
-      const { effectiveTab, text } = parseQuery(input.value);
+      const { effectiveTab, groupFilter, text } = parseQuery(input.value);
       const allChats = collectAllChats(sidebarChats);
       const unreadChats = allChats.filter(isRealUnread);
+      const botChats = allChats.filter((c) => !c.archived && isBotOrService(c));
       const archivedChats = allChats.filter((c) => c.archived || c.kind === 'archive');
+      workspaceMap = scanWorkspaceMap(allChats);
 
       unreadBadge.hidden = unreadChats.length === 0;
       unreadBadge.textContent = String(unreadChats.length);
 
+      botsBadge.hidden = botChats.length === 0;
+      botsBadge.textContent = String(botChats.length);
+
       const archTab = tabButtons.get('archived');
       if (archTab) archTab.hidden = archivedChats.length === 0 && activeTab !== 'archived';
 
-      syncBar.hidden = hasApiSnapshot || apiChats.size > 0 || effectiveTab === 'commands';
+      syncBar.hidden = hasApiSnapshot || apiChats.size > 0 || effectiveTab === 'commands' || effectiveTab === 'map';
+      mapStatsEl.hidden = effectiveTab !== 'map';
+      if (effectiveTab === 'map') updateMapStats(allChats);
 
       let pool = [];
       if (effectiveTab === 'commands') {
         pool = commands;
+      } else if (effectiveTab === 'map') {
+        pool = workspaceMap;
       } else if (effectiveTab === 'unread') {
         pool = unreadChats;
-      } else if (effectiveTab === 'archived') {
-        pool = archivedChats;
-      } else if (effectiveTab === 'people') {
+      } else if (effectiveTab === 'bots') {
         const seen = new Set();
-        for (const c of allChats) {
-          if (c.kind === 'group' || c.kind === 'channel' || c.kind === 'archive' || c.archived) continue;
+        for (const c of botChats) {
           const k = c.sn || `name:${normalizeText(c.name)}`;
           seen.add(k);
           pool.push(c);
         }
         for (const r of remoteResults) {
+          if (!isBotOrService(r)) continue;
+          const k = r.sn || `name:${normalizeText(r.name)}`;
+          if (seen.has(k)) continue;
+          seen.add(k);
+          pool.push(r);
+        }
+      } else if (effectiveTab === 'archived') {
+        pool = archivedChats;
+      } else if (effectiveTab === 'people') {
+        const seen = new Set();
+        for (const c of allChats) {
+          if (c.kind === 'group' || c.kind === 'channel' || c.kind === 'archive' || c.archived || isBotOrService(c)) continue;
+          const k = c.sn || `name:${normalizeText(c.name)}`;
+          seen.add(k);
+          pool.push(c);
+        }
+        for (const r of remoteResults) {
+          if (r.kind === 'group' || r.kind === 'channel') continue;
           const k = r.sn || `name:${normalizeText(r.name)}`;
           if (seen.has(k)) continue;
           seen.add(k);
           pool.push(r);
         }
       } else {
-        // 'all': non-archived chats by default; archived chats still surface when searched explicitly
+        // 'all' (or '#' groups/channels filter): all non-archived chats; archived chats & map/commands also surface on search
         const seen = new Set();
         for (const c of allChats) {
-          if (!text && (c.archived || c.kind === 'archive')) continue;
+          if (groupFilter && c.kind !== 'group' && c.kind !== 'channel') continue;
+          if (!text && !groupFilter && (c.archived || c.kind === 'archive')) continue;
           const k = c.sn || `name:${normalizeText(c.name)}`;
           seen.add(k);
           pool.push(c);
         }
         if (text.length >= 2) {
           for (const r of remoteResults) {
+            if (groupFilter && r.kind !== 'group' && r.kind !== 'channel') continue;
             const k = r.sn || `name:${normalizeText(r.name)}`;
             if (seen.has(k)) continue;
             seen.add(k);
             pool.push(r);
           }
-          for (const cmd of commands) pool.push(cmd);
+          if (!groupFilter) {
+            for (const m of workspaceMap) pool.push(m);
+            for (const cmd of commands) pool.push(cmd);
+          }
         }
       }
 
       if (!text) {
-        if (effectiveTab === 'commands') return pool.map((item) => ({ item, ranges: [], score: 0 }));
+        if (effectiveTab === 'commands' || effectiveTab === 'map') {
+          return pool.map((item) => ({ item, ranges: [], score: 0 }));
+        }
         return pool
           .map((item) => ({
             item,
@@ -1790,6 +2515,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
               + (item.pinned ? 30 : 0)
               + (item.mruBoost || 0) * 3
               + (item.lastAt ? Math.min(40, Math.floor(item.lastAt / 86400) % 40) : 0)
+              - (isUnresolvedName(item) ? 12 : 0)
               - (item.active ? 25 : 0),
           }))
           .sort((a, b) => b.score - a.score || (b.item.lastAt || 0) - (a.item.lastAt || 0));
@@ -1797,17 +2523,21 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
       const ranked = [];
       for (const item of pool) {
-        const nameMatch = fuzzyMatch(text, item.name);
+        const displayName = formatDisplayTitle(item);
+        const nameMatch = fuzzyMatch(text, displayName);
         const subMatch = fuzzyMatch(text, item.subtitle || '');
+        const aboutMatch = item.about ? fuzzyMatch(text, item.about) : null;
         const snMatch = item.sn ? fuzzyMatch(text, item.sn) : null;
-        if (!nameMatch && !subMatch && !snMatch) continue;
+        if (!nameMatch && !subMatch && !aboutMatch && !snMatch) continue;
         const baseScore = Math.max(
-          nameMatch ? nameMatch.score + 50 : 0,
+          nameMatch ? nameMatch.score + 55 : 0,
+          aboutMatch ? aboutMatch.score + 10 : 0,
           subMatch ? subMatch.score : 0,
           snMatch ? snMatch.score + 15 : 0,
         );
         const boost = (isRealUnread(item) ? 35 : 0)
           + (item.mruBoost || 0) * 2
+          + (item.kind === 'map' || item.kind === 'command' ? -5 : 0)
           + (item.archived ? -20 : 10);
         ranked.push({
           item,
@@ -1816,31 +2546,305 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         });
       }
       ranked.sort((a, b) => b.score - a.score);
-      return ranked.slice(0, 50);
+      return ranked.slice(0, 120);
     }
 
     function activateItem(entry) {
       if (!entry) return;
       const { item } = entry;
+      if (item.switchTab) {
+        input.value = '';
+        setTab(item.switchTab);
+        return;
+      }
       closeModal({ restoreFocus: false });
-      if (item.kind === 'command' && typeof item.run === 'function') {
+      if ((item.kind === 'command' || item.kind === 'map') && typeof item.run === 'function') {
         item.run();
       } else {
         navigateToChat(item);
       }
     }
 
+    function renderInspector() {
+      const entry = visibleItems[selectedIndex];
+      if (!inspectorOpen || !entry) {
+        inspectorEl.hidden = true;
+        return;
+      }
+      const { item } = entry;
+      inspectorEl.hidden = false;
+
+      // Trigger priority metadata fetch if selected chat has no name/info yet
+      if (item.sn) enqueueResolve([item], { priority: true, limit: 1 });
+
+      const main = document.createElement('div');
+      main.className = 'inspector-main';
+
+      const top = document.createElement('div');
+      top.className = 'inspector-top';
+      const kindTag = document.createElement('span');
+      kindTag.className = item.kind === 'bot' ? 'source-tag bot' : 'source-tag accent';
+      kindTag.textContent = kindLabel(item);
+      top.append(kindTag);
+
+      if (item.sn) {
+        const idEl = document.createElement('span');
+        idEl.className = 'inspector-id';
+        idEl.textContent = item.sn;
+        top.append(idEl);
+      }
+
+      const metaBits = [];
+      if (item.membersCount > 0) metaBits.push(`${item.membersCount} members`);
+      if (item.unread > 0) metaBits.push(`${item.unread} unread`);
+      if (item.mentioned) metaBits.push('@mentioned');
+      if (item.muted) metaBits.push('Muted');
+      if (item.pinned) metaBits.push('Pinned');
+      if (item.folder) metaBits.push(`Folder: ${item.folder}`);
+      if (metaBits.length) {
+        const metaSpan = document.createElement('span');
+        metaSpan.textContent = `· ${metaBits.join(' · ')}`;
+        top.append(metaSpan);
+      }
+      main.append(top);
+
+      const descText = item.about || (item.kind === 'map' || item.kind === 'command' ? item.subtitle : '');
+      if (descText) {
+        const aboutEl = document.createElement('div');
+        aboutEl.className = 'inspector-about';
+        aboutEl.textContent = descText;
+        main.append(aboutEl);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'inspector-actions';
+      if (item.sn) {
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'chip-btn';
+        copyBtn.textContent = 'Copy ID';
+        copyBtn.addEventListener('click', () => void copyText(item.sn, `Copied ${item.sn}`));
+        actions.append(copyBtn);
+
+        if (isRealUnread(item)) {
+          const readBtn = document.createElement('button');
+          readBtn.type = 'button';
+          readBtn.className = 'chip-btn';
+          readBtn.textContent = 'Mark read';
+          readBtn.addEventListener('click', () => void markChatReadAction(item));
+          actions.append(readBtn);
+        }
+
+        const muteBtn = document.createElement('button');
+        muteBtn.type = 'button';
+        muteBtn.className = 'chip-btn';
+        muteBtn.textContent = item.muted ? 'Unmute' : 'Mute';
+        muteBtn.addEventListener('click', () => void toggleMuteAction(item));
+        actions.append(muteBtn);
+
+        const archBtn = document.createElement('button');
+        archBtn.type = 'button';
+        archBtn.className = 'chip-btn';
+        archBtn.textContent = item.archived ? 'Unarchive' : 'Archive';
+        archBtn.addEventListener('click', () => void toggleArchiveAction(item));
+        actions.append(archBtn);
+      } else {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'chip-btn';
+        openBtn.textContent = item.switchTab ? 'Open view' : 'Run';
+        openBtn.addEventListener('click', () => activateItem(entry));
+        actions.append(openBtn);
+      }
+
+      inspectorEl.replaceChildren(main, actions);
+    }
+
+    function buildRow(entry, idx) {
+      const { item, ranges } = entry;
+      const displayName = formatDisplayTitle(item);
+      const row = document.createElement('div');
+      row.className = 'item';
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', String(idx === selectedIndex));
+
+      const avatar = document.createElement('div');
+      avatar.className = item.kind === 'bot' ? 'avatar bot' : 'avatar';
+      if (item.kind === 'command') {
+        avatar.append(createSvg(ICONS.command));
+      } else if (item.kind === 'map') {
+        avatar.append(createSvg(ICONS[item.mapIcon] || ICONS.map));
+      } else if (item.kind === 'archive' || item.archived) {
+        avatar.append(createSvg(ICONS.archive));
+      } else if (item.kind === 'favorite') {
+        avatar.append(createSvg(ICONS.favorite));
+      } else if (item.kind === 'bot') {
+        avatar.append(createSvg(ICONS.bot));
+      } else if (item.avatar) {
+        const img = document.createElement('img');
+        img.src = item.avatar;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        img.addEventListener('error', () => {
+          avatar.textContent = initialsFor(displayName);
+        }, { once: true });
+        avatar.append(img);
+      } else if (item.kind === 'channel') {
+        avatar.append(createSvg(ICONS.channel));
+      } else if (item.kind === 'group') {
+        avatar.append(createSvg(ICONS.group));
+      } else {
+        avatar.textContent = initialsFor(displayName);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'item-body';
+      const top = document.createElement('div');
+      top.className = 'item-top';
+      const title = document.createElement('div');
+      title.className = 'item-title';
+      title.append(renderHighlighted(displayName, ranges));
+      top.append(title);
+      if (item.kind === 'bot') {
+        const bTag = document.createElement('span');
+        bTag.className = 'source-tag bot';
+        bTag.textContent = item.official ? 'Official' : 'Bot';
+        top.append(bTag);
+      } else if (item.kind === 'channel') {
+        const cTag = document.createElement('span');
+        cTag.className = 'source-tag';
+        cTag.textContent = 'Channel';
+        top.append(cTag);
+      }
+      body.append(top);
+      const subText = item.subtitle || (isUnresolvedName(item) ? 'Resolving chat info…' : '');
+      if (subText) {
+        const sub = document.createElement('div');
+        sub.className = 'item-sub';
+        sub.textContent = subText;
+        body.append(sub);
+      }
+
+      const right = document.createElement('div');
+      right.className = 'item-right';
+      if (item.time) {
+        const timeEl = document.createElement('span');
+        timeEl.className = 'item-time';
+        timeEl.textContent = item.time;
+        right.append(timeEl);
+      }
+      if (item.archived) {
+        const tag = document.createElement('span');
+        tag.className = 'source-tag';
+        tag.textContent = 'Archived';
+        right.append(tag);
+      } else if (item.source === 'directory') {
+        const tag = document.createElement('span');
+        tag.className = 'source-tag';
+        tag.textContent = 'Directory';
+        right.append(tag);
+      } else if (item.muted && !item.unread) {
+        const tag = document.createElement('span');
+        tag.className = 'source-tag';
+        tag.textContent = 'Muted';
+        right.append(tag);
+      }
+      if (item.shortcut) {
+        const kbd = document.createElement('span');
+        kbd.className = 'kbd';
+        kbd.textContent = item.shortcut;
+        right.append(kbd);
+      }
+      if (item.mentioned) {
+        const m = document.createElement('span');
+        m.className = 'unread-pill';
+        m.textContent = '@';
+        right.append(m);
+      }
+      if (item.unread > 0) {
+        const pill = document.createElement('span');
+        pill.className = item.muted ? 'unread-pill muted' : 'unread-pill';
+        pill.textContent = item.unread > 99 ? '99+' : String(item.unread);
+        right.append(pill);
+      } else if (item.attention) {
+        const dot = document.createElement('span');
+        dot.className = 'unread-pill';
+        dot.textContent = '•';
+        right.append(dot);
+      }
+      if (idx < 9) {
+        const num = document.createElement('span');
+        num.className = 'kbd num-hint';
+        num.textContent = String(idx + 1);
+        right.append(num);
+      }
+
+      row.append(avatar, body, right);
+      row.addEventListener('pointerenter', () => {
+        if (selectedIndex !== idx) setSelection(idx, { scroll: false });
+      });
+      row.addEventListener('click', () => activateItem(entry));
+      return row;
+    }
+
+    function appendBatch(upTo) {
+      const targetEnd = Math.min(visibleItems.length, upTo);
+      if (targetEnd <= renderedCount) return;
+      const oldMore = listEl.querySelector('.load-more-row');
+      if (oldMore) oldMore.remove();
+
+      const { effectiveTab, text } = parseQuery(input.value);
+      const showMapGroups = effectiveTab === 'map' && !text;
+      let lastGroup = renderedCount > 0 ? visibleItems[renderedCount - 1]?.item?.mapGroup : '';
+
+      const frag = document.createDocumentFragment();
+      const newlyRendered = [];
+      for (let idx = renderedCount; idx < targetEnd; idx++) {
+        const entry = visibleItems[idx];
+        if (showMapGroups && entry.item.mapGroup && entry.item.mapGroup !== lastGroup) {
+          lastGroup = entry.item.mapGroup;
+          const lbl = document.createElement('div');
+          lbl.className = 'group-label';
+          lbl.textContent = lastGroup;
+          frag.append(lbl);
+        }
+        const row = buildRow(entry, idx);
+        rowElements[idx] = row;
+        frag.append(row);
+        newlyRendered.push(entry.item);
+      }
+      renderedCount = targetEnd;
+
+      if (renderedCount < visibleItems.length) {
+        const moreRow = document.createElement('div');
+        moreRow.className = 'load-more-row';
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'load-more-btn';
+        const remaining = visibleItems.length - renderedCount;
+        moreBtn.textContent = `Show ${Math.min(RENDER_BATCH, remaining)} more (${remaining} left)`;
+        moreBtn.addEventListener('click', () => appendBatch(renderedCount + RENDER_BATCH));
+        moreRow.append(moreBtn);
+        frag.append(moreRow);
+      }
+
+      listEl.append(frag);
+      enqueueResolve(newlyRendered, { limit: 24 });
+    }
+
     function setSelection(nextIndex, { scroll = true } = {}) {
       if (!visibleItems.length) return;
       const clamped = Math.max(0, Math.min(nextIndex, visibleItems.length - 1));
-      const nodes = listEl.children;
-      if (nodes[selectedIndex]) nodes[selectedIndex].setAttribute('aria-selected', 'false');
+      if (clamped >= renderedCount) appendBatch(clamped + 20);
+      if (rowElements[selectedIndex]) rowElements[selectedIndex].setAttribute('aria-selected', 'false');
       selectedIndex = clamped;
-      const target = nodes[selectedIndex];
+      const target = rowElements[selectedIndex];
       if (target) {
         target.setAttribute('aria-selected', 'true');
         if (scroll) target.scrollIntoView({ block: 'nearest' });
       }
+      renderInspector();
     }
 
     function moveSelection(delta) {
@@ -1851,130 +2855,42 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     function renderList() {
       visibleItems = computeItems();
       if (selectedIndex >= visibleItems.length) selectedIndex = Math.max(0, visibleItems.length - 1);
+      rowElements = [];
+      renderedCount = 0;
+
+      const { effectiveTab, text } = parseQuery(input.value);
+      statusCount.textContent = text
+        ? `${visibleItems.length} match${visibleItems.length === 1 ? '' : 'es'}`
+        : `${visibleItems.length} ${effectiveTab === 'commands' ? 'commands' : effectiveTab === 'map' ? 'places' : 'chats'}`;
 
       if (!visibleItems.length) {
-        const { effectiveTab, text } = parseQuery(input.value);
         const empty = document.createElement('div');
         empty.className = 'empty';
         if (effectiveTab === 'unread' && !text) empty.textContent = 'All caught up — no unread chats.';
+        else if (effectiveTab === 'bots' && !text) empty.textContent = 'No bots or service chats indexed yet. Type 2+ chars to search directory.';
         else if (effectiveTab === 'archived' && !text) empty.textContent = 'No archived chats indexed.';
         else if (effectiveTab === 'people' && text.length < 2) empty.textContent = 'Type 2+ characters to search VK Teams directory.';
-        else empty.textContent = text ? `No matches for "${text}".` : 'No chats indexed yet. Reload the tab once to sync.';
+        else empty.textContent = text ? `No matches for "${text}".` : 'No chats indexed yet. Click Sync now or reload the tab.';
         listEl.replaceChildren(empty);
+        renderInspector();
         return;
       }
 
-      const frag = document.createDocumentFragment();
-      visibleItems.forEach((entry, idx) => {
-        const { item, ranges } = entry;
-        const row = document.createElement('div');
-        row.className = 'item';
-        row.setAttribute('role', 'option');
-        row.setAttribute('aria-selected', String(idx === selectedIndex));
-
-        const avatar = document.createElement('div');
-        avatar.className = 'avatar';
-        if (item.kind === 'command') {
-          avatar.append(createSvg(ICONS.command));
-        } else if (item.kind === 'archive' || item.archived) {
-          avatar.append(createSvg(ICONS.archive));
-        } else if (item.kind === 'favorite') {
-          avatar.append(createSvg(ICONS.favorite));
-        } else if (item.avatar) {
-          const img = document.createElement('img');
-          img.src = item.avatar;
-          img.alt = '';
-          img.loading = 'lazy';
-          img.decoding = 'async';
-          img.addEventListener('error', () => {
-            avatar.textContent = initialsFor(item.name);
-          }, { once: true });
-          avatar.append(img);
-        } else if (item.kind === 'group' || item.kind === 'channel') {
-          avatar.append(createSvg(ICONS.group));
-        } else {
-          avatar.textContent = initialsFor(item.name);
-        }
-
-        const body = document.createElement('div');
-        body.className = 'item-body';
-        const top = document.createElement('div');
-        top.className = 'item-top';
-        const title = document.createElement('div');
-        title.className = 'item-title';
-        title.append(renderHighlighted(item.name, ranges));
-        top.append(title);
-        body.append(top);
-        if (item.subtitle) {
-          const sub = document.createElement('div');
-          sub.className = 'item-sub';
-          sub.textContent = item.subtitle;
-          body.append(sub);
-        }
-
-        const right = document.createElement('div');
-        right.className = 'item-right';
-        if (item.time) {
-          const timeEl = document.createElement('span');
-          timeEl.className = 'item-time';
-          timeEl.textContent = item.time;
-          right.append(timeEl);
-        }
-        if (item.archived) {
-          const tag = document.createElement('span');
-          tag.className = 'source-tag';
-          tag.textContent = 'Archived';
-          right.append(tag);
-        } else if (item.source === 'directory') {
-          const tag = document.createElement('span');
-          tag.className = 'source-tag';
-          tag.textContent = 'Directory';
-          right.append(tag);
-        }
-        if (item.shortcut) {
-          const kbd = document.createElement('span');
-          kbd.className = 'kbd';
-          kbd.textContent = item.shortcut;
-          right.append(kbd);
-        }
-        if (item.mentioned) {
-          const m = document.createElement('span');
-          m.className = 'unread-pill';
-          m.textContent = '@';
-          right.append(m);
-        }
-        if (item.unread > 0) {
-          const pill = document.createElement('span');
-          pill.className = item.muted ? 'unread-pill muted' : 'unread-pill';
-          pill.textContent = item.unread > 99 ? '99+' : String(item.unread);
-          right.append(pill);
-        } else if (item.attention) {
-          const dot = document.createElement('span');
-          dot.className = 'unread-pill';
-          dot.textContent = '•';
-          right.append(dot);
-        }
-        if (idx < 9) {
-          const num = document.createElement('span');
-          num.className = 'kbd num-hint';
-          num.textContent = String(idx + 1);
-          right.append(num);
-        }
-
-        row.append(avatar, body, right);
-        row.addEventListener('pointerenter', () => {
-          if (selectedIndex !== idx) setSelection(idx, { scroll: false });
-        });
-        row.addEventListener('click', () => activateItem(entry));
-        frag.append(row);
-      });
-      listEl.replaceChildren(frag);
+      listEl.replaceChildren();
+      appendBatch(Math.max(RENDER_BATCH, selectedIndex + 10));
+      renderInspector();
     }
+
+    listEl.addEventListener('scroll', () => {
+      if (renderedCount < visibleItems.length && listEl.scrollTop + listEl.clientHeight >= listEl.scrollHeight - 160) {
+        appendBatch(renderedCount + RENDER_BATCH);
+      }
+    }, { passive: true });
 
     function scheduleRemoteSearch() {
       clearTimeout(remoteTimer);
       const { effectiveTab, text } = parseQuery(input.value);
-      if (effectiveTab === 'commands' || effectiveTab === 'unread' || effectiveTab === 'archived' || text.length < 2 || !rapi) {
+      if (effectiveTab === 'commands' || effectiveTab === 'map' || effectiveTab === 'unread' || effectiveTab === 'archived' || text.length < 2 || !rapi) {
         remoteAbort?.abort();
         loadingDot.hidden = true;
         if (text.length < 2 && remoteResults.length) {
@@ -1992,8 +2908,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         loadingDot.hidden = false;
         try {
           const [people, dialogs] = await Promise.all([
-            rapi.searchPeople(text, { limit: 15, signal }).catch(() => []),
-            effectiveTab === 'all' ? rapi.searchDialogs(text, { pagesize: 10, signal }).catch(() => []) : Promise.resolve([]),
+            rapi.searchPeople(text, { limit: 20, signal }).catch(() => []),
+            effectiveTab === 'all' || effectiveTab === 'bots'
+              ? rapi.searchDialogs(text, { pagesize: 20, signal }).catch(() => [])
+              : Promise.resolve([]),
           ]);
           if (signal.aborted || !modal) return;
           const merged = [];
@@ -2024,9 +2942,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     input.addEventListener('pointerdown', () => {
       if (mode !== 'insert') setMode('insert');
     });
-    // If Vimium's Esc handler explicitly blurs our input (relatedTarget === null),
-    // never close on stray clicks (dialog pointerdown already prevents input blur on clicks);
-    // handle it cleanly as Esc: INSERT (with query) -> NORMAL, otherwise close.
     input.addEventListener('blur', (e) => {
       if (!modal || document.visibilityState === 'hidden') return;
       if (e.relatedTarget) return;
@@ -2036,7 +2951,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           if (modal) input.focus({ preventScroll: true });
         });
       } else {
-        // Reclaim focus instead of unexpectedly closing on non-Esc blurs
         queueMicrotask(() => {
           if (modal && document.hasFocus()) input.focus({ preventScroll: true });
         });
@@ -2088,6 +3002,15 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           e.preventDefault();
           e.stopImmediatePropagation();
           setSelection(selectedIndex - 5);
+          return;
+        }
+        if (code === 'KeyI') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          inspectorOpen = !inspectorOpen;
+          infoBtn.setAttribute('aria-pressed', String(inspectorOpen));
+          void api.storage?.local?.set({ [INSPECTOR_KEY]: inspectorOpen }).catch?.(() => {});
+          renderInspector();
           return;
         }
         if (code === 'BracketLeft') {
@@ -2177,8 +3100,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         }
         if (code === 'KeyU') return setTab(activeTab === 'unread' ? 'all' : 'unread');
         if (code === 'KeyP') return setTab('people');
+        if (code === 'KeyB') return setTab(activeTab === 'bots' ? 'all' : 'bots');
+        if (code === 'KeyM') return setTab(activeTab === 'map' ? 'all' : 'map');
         if (code === 'KeyR') {
           sidebarChats = scanSidebarChats();
+          void harvestPageStorage({ budgetMs: 450 });
           renderList();
           return;
         }
@@ -2207,7 +3133,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     };
     setMode('insert');
     renderList();
-    if (!hasApiSnapshot) void harvestPageStorage();
+    if (!hasApiSnapshot) void harvestPageStorage({ budgetMs: 450 });
+    void syncArchiveFromRapi();
     if (initialQuery) scheduleRemoteSearch();
   }
 
@@ -2240,14 +3167,20 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   // Bounded, read-only harvester for VK Teams Web's own IndexedDB / localStorage chat cache.
-  // Recovers the full chat list even when VK Teams resumes a cached session on reload without
-  // re-requesting buddylist over the network.
-  function harvestChatObjects(rootVal, outChats, outPersons, deadline, depth = 0) {
-    if (!rootVal || depth > 4 || performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
+  // Handles both array-of-objects and map-keyed dictionaries ({ [sn]: chatObj }), plus bots without '@'.
+  function isLikelySnKey(str) {
+    if (typeof str !== 'string') return false;
+    const s = str.trim();
+    if (s.length < 3 || s.length > 120 || /\s/.test(s)) return false;
+    return s.includes('@') || /^\d{5,14}$/.test(s);
+  }
+
+  function harvestChatObjects(rootVal, outChats, outPersons, deadline, depth = 0, hintSn = '') {
+    if (!rootVal || depth > 5 || performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
     if (Array.isArray(rootVal)) {
-      const cap = Math.min(rootVal.length, 400);
+      const cap = Math.min(rootVal.length, INDEX_LIMIT);
       for (let i = 0; i < cap; i++) {
-        harvestChatObjects(rootVal[i], outChats, outPersons, deadline, depth + 1);
+        harvestChatObjects(rootVal[i], outChats, outPersons, deadline, depth + 1, '');
         if (performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
       }
       return;
@@ -2257,142 +3190,177 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const rawSn = typeof rootVal.sn === 'string' ? rootVal.sn
       : typeof rootVal.aimId === 'string' ? rootVal.aimId
         : typeof rootVal.chatId === 'string' ? rootVal.chatId
-          : '';
-    const sn = rawSn.trim();
-    const looksLikeSn = sn && (sn.includes('@') || /^\d{4,12}$/.test(sn));
-    if (looksLikeSn) {
-      const name = String(
-        rootVal.friendly || rootVal.name || rootVal.title || rootVal.displayName || rootVal.displayId || '',
-      ).trim();
-      const unread = typeof rootVal.unreadCnt === 'number' ? rootVal.unreadCnt
-        : typeof rootVal.unreadCount === 'number' ? rootVal.unreadCount
-          : typeof rootVal.unreads === 'number' ? rootVal.unreads
-            : undefined;
-      const mentions = rootVal.unreadMentionMeCount ?? rootVal.unreadMentionsMeCount ?? rootVal.unreadMentions;
-      const hasMeta = Boolean(
-        name
-        || typeof unread === 'number'
-        || typeof rootVal.archived === 'boolean'
-        || typeof rootVal.inArchive === 'boolean'
-        || rootVal.lastMsgId != null,
-      );
-      if (hasMeta) {
-        if (name && name !== sn) outPersons[sn] = name;
-        const rec = { sn };
-        if (name) rec.name = name;
-        if (typeof rootVal.chatType === 'string') rec.chatType = rootVal.chatType;
-        if (typeof unread === 'number') rec.unread = unread;
-        if (typeof mentions === 'number') rec.mentions = mentions;
-        if (typeof rootVal.attention === 'boolean') rec.attention = rootVal.attention;
-        if (typeof rootVal.archived === 'boolean') rec.archived = rootVal.archived;
-        if (typeof rootVal.inArchive === 'boolean') rec.archived = rootVal.inArchive;
-        if (typeof rootVal.muted === 'boolean') rec.muted = rootVal.muted;
-        if (typeof rootVal.mute === 'boolean') rec.muted = rootVal.mute;
-        if (typeof rootVal.pinned === 'boolean') rec.pinned = rootVal.pinned;
-        if (rootVal.lastMsgId != null) rec.lastMsgId = String(rootVal.lastMsgId);
-        if (typeof rootVal.lastMsgTime === 'number') rec.lastAt = rootVal.lastMsgTime;
-        else if (typeof rootVal.time === 'number' && rootVal.time > 1e9 && rootVal.time < 3e9) rec.lastAt = rootVal.time;
-        outChats.push(rec);
-        return;
-      }
+          : hintSn;
+    const sn = String(rawSn || '').trim();
+    const hasBotFlag = Boolean(rootVal.bot === true || rootVal.isBot === true || rootVal.userType === 'bot' || rootVal.official === true);
+    const name = String(
+      rootVal.friendly || rootVal.name || rootVal.title || rootVal.chatName || rootVal.displayName || rootVal.displayId || '',
+    ).trim();
+    const unread = typeof rootVal.unreadCnt === 'number' ? rootVal.unreadCnt
+      : typeof rootVal.unreadCount === 'number' ? rootVal.unreadCount
+        : typeof rootVal.unreads === 'number' ? rootVal.unreads
+          : undefined;
+    const mentions = rootVal.unreadMentionMeCount ?? rootVal.unreadMentionsMeCount ?? rootVal.unreadMentions;
+    const hasChatMeta = Boolean(
+      (name && name.length <= 120)
+      || typeof unread === 'number'
+      || hasBotFlag
+      || typeof rootVal.chatType === 'string'
+      || typeof rootVal.archived === 'boolean'
+      || typeof rootVal.inArchive === 'boolean'
+      || rootVal.lastMsgId != null,
+    );
+    const looksLikeSn = sn && (
+      isLikelySnKey(sn)
+      || (hasBotFlag && /^[A-Za-z0-9_.-]{2,64}$/.test(sn))
+      || (typeof rootVal.aimId === 'string' && rootVal.aimId.trim() === sn && hasChatMeta)
+    );
+
+    if (looksLikeSn && hasChatMeta) {
+      if (name && name !== sn && !/@chat\.agent$/i.test(name)) outPersons[sn] = name;
+      const rec = { sn };
+      if (name && !/@chat\.agent$/i.test(name)) rec.name = name;
+      if (typeof rootVal.chatType === 'string') rec.chatType = rootVal.chatType;
+      if (hasBotFlag) rec.bot = Boolean(rootVal.bot || rootVal.isBot || rootVal.userType === 'bot');
+      if (rootVal.official === true) rec.official = true;
+      if (typeof rootVal.about === 'string' && rootVal.about.trim()) rec.about = rootVal.about.trim().slice(0, 160);
+      if (typeof rootVal.membersCount === 'number' && rootVal.membersCount > 0) rec.membersCount = rootVal.membersCount;
+      if (typeof unread === 'number') rec.unread = unread;
+      if (typeof mentions === 'number') rec.mentions = mentions;
+      if (typeof rootVal.attention === 'boolean') rec.attention = rootVal.attention;
+      if (typeof rootVal.archived === 'boolean') rec.archived = rootVal.archived;
+      if (typeof rootVal.inArchive === 'boolean') rec.archived = rootVal.inArchive;
+      if (typeof rootVal.muted === 'boolean') rec.muted = rootVal.muted;
+      if (typeof rootVal.mute === 'boolean') rec.muted = rootVal.mute;
+      if (typeof rootVal.pinned === 'boolean') rec.pinned = rootVal.pinned;
+      if (rootVal.lastMsgId != null) rec.lastMsgId = String(rootVal.lastMsgId);
+      if (typeof rootVal.lastMsgTime === 'number') rec.lastAt = rootVal.lastMsgTime;
+      else if (typeof rootVal.time === 'number' && rootVal.time > 1e9 && rootVal.time < 3e9) rec.lastAt = rootVal.time;
+      outChats.push(rec);
+      return;
     }
 
     const keys = Object.keys(rootVal);
-    const cap = Math.min(keys.length, 250);
+    // Allow full traversal on SN-keyed dictionaries (up to INDEX_LIMIT), keep cap modest on arbitrary objects
+    const isSnDict = keys.length > 0 && isLikelySnKey(keys[0]);
+    const cap = Math.min(keys.length, isSnDict ? INDEX_LIMIT : 500);
     for (let i = 0; i < cap; i++) {
-      const val = rootVal[keys[i]];
+      const k = keys[i];
+      const val = rootVal[k];
       if (val && typeof val === 'object') {
-        harvestChatObjects(val, outChats, outPersons, deadline, depth + 1);
+        harvestChatObjects(val, outChats, outPersons, deadline, depth + 1, isLikelySnKey(k) ? k : '');
         if (performance.now() > deadline || outChats.length >= INDEX_LIMIT) return;
+      } else if (isLikelySnKey(k) && typeof val === 'string' && val.trim() && val.length <= 100 && !/@chat\.agent$/i.test(val)) {
+        outPersons[k] = val.trim();
       }
     }
   }
 
-  async function harvestPageStorage() {
-    const deadline = performance.now() + 80;
+  async function harvestPageStorage({ budgetMs = 450 } = {}) {
+    if (harvestInFlight) return;
+    harvestInFlight = true;
+    const deadline = performance.now() + budgetMs;
     const chats = [];
     const persons = {};
 
-    // 1. Lightweight localStorage JSON scan (only keys mentioning dialog/chat/buddy/contact/recent/store)
     try {
-      for (let i = 0; i < localStorage.length && performance.now() < deadline; i++) {
-        const key = localStorage.key(i) || '';
-        if (!/(?:dialog|chat|buddy|contact|recent|state|store|redux|im)/i.test(key)) continue;
-        const raw = localStorage.getItem(key);
-        if (!raw || raw.length < 20 || raw.length > 1_500_000 || (raw[0] !== '{' && raw[0] !== '[')) continue;
-        try {
-          harvestChatObjects(JSON.parse(raw), chats, persons, deadline, 0);
-        } catch {
-          // ignore non-JSON entries
-        }
-      }
-    } catch {
-      // ignore storage access errors
-    }
-
-    // 2. Read-only IndexedDB scan via standard indexedDB.databases()
-    if (typeof indexedDB?.databases === 'function' && performance.now() < deadline) {
+      // 1. Lightweight localStorage JSON scan
       try {
-        const dbs = await indexedDB.databases();
-        for (const info of Array.isArray(dbs) ? dbs.slice(0, 6) : []) {
-          if (!info?.name || performance.now() >= deadline) break;
-          await new Promise((resolve) => {
-            let settled = false;
-            const done = () => { if (!settled) { settled = true; resolve(); } };
-            const timer = setTimeout(done, 45);
-            try {
-              const req = indexedDB.open(info.name);
-              req.onerror = () => { clearTimeout(timer); done(); };
-              req.onblocked = () => { clearTimeout(timer); done(); };
-              req.onsuccess = () => {
-                const db = req.result;
-                try {
-                  const storeNames = [...db.objectStoreNames].filter((n) => (
-                    /(?:dialog|chat|buddy|contact|recent|person|user|state|archive|folder|dlg|cl)/i.test(n)
-                  ));
-                  if (!storeNames.length) {
+        for (let i = 0; i < localStorage.length && performance.now() < deadline; i++) {
+          const key = localStorage.key(i) || '';
+          if (SKIP_IDB_STORE_RE.test(key)) continue;
+          const raw = localStorage.getItem(key);
+          if (!raw || raw.length < 20 || raw.length > 4_000_000 || (raw[0] !== '{' && raw[0] !== '[')) continue;
+          try {
+            harvestChatObjects(JSON.parse(raw), chats, persons, deadline, 0);
+          } catch {
+            // ignore non-JSON entries
+          }
+        }
+      } catch {
+        // ignore storage access errors
+      }
+
+      // 2. Read-only IndexedDB scan across all non-message/non-media object stores
+      if (typeof indexedDB?.databases === 'function' && performance.now() < deadline) {
+        try {
+          const dbs = await indexedDB.databases();
+          for (const info of Array.isArray(dbs) ? dbs.slice(0, 12) : []) {
+            if (!info?.name || performance.now() >= deadline) break;
+            await new Promise((resolve) => {
+              let settled = false;
+              const done = () => { if (!settled) { settled = true; resolve(); } };
+              const timer = setTimeout(done, 180);
+              try {
+                const req = indexedDB.open(info.name);
+                req.onerror = () => { clearTimeout(timer); done(); };
+                req.onblocked = () => { clearTimeout(timer); done(); };
+                req.onsuccess = () => {
+                  const db = req.result;
+                  try {
+                    const storeNames = [...db.objectStoreNames].filter((n) => !SKIP_IDB_STORE_RE.test(n));
+                    if (!storeNames.length) {
+                      db.close();
+                      clearTimeout(timer);
+                      done();
+                      return;
+                    }
+                    const tx = db.transaction(storeNames, 'readonly');
+                    tx.oncomplete = () => { db.close(); clearTimeout(timer); done(); };
+                    tx.onerror = () => { db.close(); clearTimeout(timer); done(); };
+                    tx.onabort = () => { db.close(); clearTimeout(timer); done(); };
+                    for (const name of storeNames) {
+                      try {
+                        const st = tx.objectStore(name);
+                        if (typeof st.getAll === 'function' && typeof st.getAllKeys === 'function') {
+                          const valsReq = st.getAll(undefined, INDEX_LIMIT);
+                          const keysReq = st.getAllKeys(undefined, INDEX_LIMIT);
+                          let vals = null;
+                          let keys = null;
+                          const maybeProcess = () => {
+                            if (vals === null || keys === null) return;
+                            for (let i = 0; i < vals.length && performance.now() < deadline && chats.length < INDEX_LIMIT; i++) {
+                              const k = typeof keys[i] === 'string' && isLikelySnKey(keys[i]) ? keys[i] : '';
+                              harvestChatObjects(vals[i], chats, persons, deadline, 0, k);
+                            }
+                          };
+                          valsReq.onsuccess = () => { vals = valsReq.result || []; maybeProcess(); };
+                          keysReq.onsuccess = () => { keys = keysReq.result || []; maybeProcess(); };
+                        } else if (typeof st.getAll === 'function') {
+                          const getReq = st.getAll(undefined, INDEX_LIMIT);
+                          getReq.onsuccess = () => {
+                            harvestChatObjects(getReq.result, chats, persons, deadline, 0);
+                          };
+                        }
+                      } catch {
+                        // skip unreadable store
+                      }
+                    }
+                  } catch {
                     db.close();
                     clearTimeout(timer);
                     done();
-                    return;
                   }
-                  const tx = db.transaction(storeNames, 'readonly');
-                  tx.oncomplete = () => { db.close(); clearTimeout(timer); done(); };
-                  tx.onerror = () => { db.close(); clearTimeout(timer); done(); };
-                  tx.onabort = () => { db.close(); clearTimeout(timer); done(); };
-                  for (const name of storeNames) {
-                    try {
-                      const st = tx.objectStore(name);
-                      const getReq = typeof st.getAll === 'function' ? st.getAll(undefined, 350) : null;
-                      if (getReq) {
-                        getReq.onsuccess = () => {
-                          harvestChatObjects(getReq.result, chats, persons, deadline, 0);
-                        };
-                      }
-                    } catch {
-                      // skip unreadable store
-                    }
-                  }
-                } catch {
-                  db.close();
-                  clearTimeout(timer);
-                  done();
-                }
-              };
-            } catch {
-              clearTimeout(timer);
-              done();
-            }
-          });
+                };
+              } catch {
+                clearTimeout(timer);
+                done();
+              }
+            });
+            // Yield briefly between databases so the UI remains responsive
+            await new Promise((r) => setTimeout(r, 0));
+          }
+        } catch {
+          // indexedDB.databases() unavailable or blocked
         }
-      } catch {
-        // indexedDB.databases() unavailable or blocked
       }
-    }
 
-    if (chats.length || Object.keys(persons).length) {
-      applyTapPayload({ chats, persons, hasFullSnapshot: chats.length >= 5 });
-      log('info', `Harvested ${chats.length} chats from VK Teams local cache`);
+      if (chats.length || Object.keys(persons).length) {
+        applyTapPayload({ chats, persons, hasFullSnapshot: chats.length >= 10 });
+        log('info', `Harvested ${chats.length} chats, ${Object.keys(persons).length} names from VK Teams local cache`);
+      }
+    } finally {
+      harvestInFlight = false;
     }
   }
 
@@ -2401,58 +3369,53 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       if (event.source !== window || event.origin !== location.origin) return;
       if (event.data?.[TAP_CHANNEL] === 1) applyTapPayload(event.data);
     });
-    // Ask MAIN-world page-tap.js to replay any buddylist/histDlgState events captured before document_idle.
-    try { window.postMessage({ [TAP_READY]: 1 }, location.origin); } catch { /* ignore */ }
+    // Signal page-tap.js to replay any buffered early buddylist/histDlgState events
+    try {
+      window.postMessage({ [TAP_READY]: 1 }, location.origin);
+    } catch {
+      // ignore
+    }
 
     try {
-      const stored = await api.storage.local.get([ENABLED_KEY, THEME_KEY, MRU_KEY, INDEX_KEY]);
-      if (typeof stored?.[ENABLED_KEY] === 'boolean') enabled = stored[ENABLED_KEY];
-      if (typeof stored?.[THEME_KEY] === 'string') themePref = stored[THEME_KEY];
-      if (Array.isArray(stored?.[MRU_KEY])) mru = stored[MRU_KEY].slice(0, MRU_LIMIT);
-      const cached = stored?.[INDEX_KEY];
-      if (cached && typeof cached === 'object') {
-        if (typeof cached.mySn === 'string') mySn = cached.mySn;
-        if (cached.hasApiSnapshot) hasApiSnapshot = true;
-        for (const entry of Array.isArray(cached.chats) ? cached.chats : []) {
-          if (entry?.sn) apiChats.set(entry.sn, entry);
+      const stored = await api.storage?.local?.get([ENABLED_KEY, THEME_KEY, INSPECTOR_KEY, MRU_KEY, INDEX_KEY]);
+      if (stored && typeof stored[ENABLED_KEY] === 'boolean') enabled = stored[ENABLED_KEY];
+      if (stored && typeof stored[THEME_KEY] === 'string') themePref = stored[THEME_KEY];
+      if (stored && typeof stored[INSPECTOR_KEY] === 'boolean') inspectorOpen = stored[INSPECTOR_KEY];
+      if (Array.isArray(stored?.[MRU_KEY])) mru = stored[MRU_KEY];
+      const savedIndex = stored?.[INDEX_KEY];
+      if (savedIndex && typeof savedIndex === 'object') {
+        if (typeof savedIndex.mySn === 'string' && savedIndex.mySn && !mySn) mySn = savedIndex.mySn;
+        if (Array.isArray(savedIndex.folders)) {
+          for (const f of savedIndex.folders) {
+            if (f?.name && !apiFolders.has(f.id || f.name)) apiFolders.set(f.id || f.name, f);
+          }
+        }
+        if (Array.isArray(savedIndex.chats)) {
+          for (const c of savedIndex.chats) {
+            if (c?.sn && !apiChats.has(c.sn)) apiChats.set(c.sn, c);
+          }
         }
       }
     } catch {
-      // use defaults
+      // ignore storage load errors
     }
-
-    // Harvest VK Teams Web's own local IndexedDB/localStorage cache asynchronously on startup.
-    void harvestPageStorage();
 
     api.storage?.onChanged?.addListener((changes, area) => {
       if (area !== 'local') return;
-      if (Object.hasOwn(changes, ENABLED_KEY)) {
-        enabled = changes[ENABLED_KEY].newValue !== false;
-        if (!enabled && modal) closeModal({ restoreFocus: true });
-      }
-      if (Object.hasOwn(changes, THEME_KEY)) {
-        themePref = changes[THEME_KEY].newValue || 'system';
-      }
-      if (Object.hasOwn(changes, MRU_KEY) && Array.isArray(changes[MRU_KEY].newValue)) {
-        mru = changes[MRU_KEY].newValue.slice(0, MRU_LIMIT);
-      }
+      if (Object.hasOwn(changes, ENABLED_KEY)) enabled = changes[ENABLED_KEY].newValue !== false;
+      if (Object.hasOwn(changes, THEME_KEY)) themePref = changes[THEME_KEY].newValue || 'system';
     });
 
-    document.addEventListener('keydown', onGlobalKeyDown, true);
-    window.addEventListener('hashchange', syncActiveFromLocation);
-    window.addEventListener('popstate', syncActiveFromLocation);
-    document.addEventListener('click', (e) => {
-      if (!e.target || e.target.nodeType !== Node.ELEMENT_NODE) return;
-      if (e.target.closest('.vk-quick-switcher-host, .vk-custom-emoji-picker, .imMessage, .im-message')) return;
-      const item = e.target.closest(CHAT_SN_ATTRS.map((a) => `[${a}]`).join(',') || 'a[href*="@"]');
-      if (item) {
-        const meta = extractChatMeta(item);
-        if (meta) recordVisit(meta);
-      }
-    }, true);
-
+    window.addEventListener('keydown', onGlobalKeyDown, true);
+    window.addEventListener('hashchange', syncActiveFromLocation, true);
+    window.addEventListener('popstate', syncActiveFromLocation, true);
     syncActiveFromLocation();
-    log('info', 'Vim Quick Switcher ready (Ctrl+K / Alt+Shift+J/K/H)');
+    // Always run one background read-only harvest + archive sync so the complete chat mass is ready immediately
+    setTimeout(() => {
+      void harvestPageStorage({ budgetMs: 450 });
+      void syncArchiveFromRapi();
+    }, 350);
+    log('info', 'Quick Switcher & Workspace Map initialized');
   }
 
   void init();
@@ -2462,11 +3425,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     close: closeModal,
     jumpUnread,
     jumpPreviousChat,
+    forceFullResync,
     fuzzyMatch,
-    scanSidebarChats,
-    collectAllChats,
     extractStructuredText,
+    scanSidebarChats,
+    scanWorkspaceMap,
+    collectAllChats,
     applyTapPayload,
-    isEditableTarget,
+    harvestPageStorage,
   };
 })();

@@ -95,12 +95,12 @@ Once your server is connected, hover over any message in VK Teams and click the 
 | :---: | :---: |
 | <img src=".github/assets/quick_switcher.png" alt="Vim Quick Switcher in Default theme" width="440"/> | <img src=".github/assets/quick_switcher_dark.png" alt="Vim Quick Switcher in Dark blue Normal mode" width="440"/> |
 
-Jump between chats, unread dialogs, directory people (`rapi/search`), and actions from the keyboard — using physical key codes (`e.code`) so every shortcut works identically on **English and Russian** layouts, with **Slack** and **Vim** ergonomics:
+Jump between all indexed chats, unread dialogs, bots & services, directory people (`rapi/search`), live VK Teams workspace map, and actions from the keyboard — using physical key codes (`e.code`) so every shortcut works identically on **English and Russian** layouts, with **Slack** and **Vim** ergonomics:
 
-- **`Ctrl+K` / `⌘K`** — Open Quick Switcher (Slack standard; type to fuzzy-filter, or prefix `@` for directory people, `!` for unread, `>` for commands)
+- **`Ctrl+K` / `⌘K`** — Open Quick Switcher (Slack standard; fuzzy-filter across all indexed chats with automatic `@chat.agent` name resolution, or prefix `@` people, `!` unread, `~` bots & services, `#` groups & channels, `/` workspace map, `>` commands)
 - **`Alt+Shift+J` / `Alt+Shift+K`** *(or Slack's **`Alt+Shift+↓` / `Alt+Shift+↑`**)* — Jump directly to the next / previous unread chat
 - **`Alt+Shift+H`** — Switch back to your previous chat (Vim `Ctrl+^` alternate buffer)
-- **Inside the switcher:** `Ctrl+J`/`Ctrl+K` (or `j`/`k` in `NORMAL` mode), `gg`/`G`, `Ctrl+D`/`Ctrl+U`, `Tab`/`h`/`l` to switch scopes, `1`–`9` instant jump in `NORMAL` mode, `Esc`/`Ctrl+[` to toggle `INSERT ↔ NORMAL`, `?` for inline keymap help. Can be toggled anytime under **Settings → Shortcuts**.
+- **Inside the switcher:** `Ctrl+J`/`Ctrl+K` (or `j`/`k` in `NORMAL` mode), `gg`/`G`, `Ctrl+D`/`Ctrl+U`, `Tab`/`h`/`l` (or `u`/`p`/`b`/`m`) to switch scopes, `Ctrl+I` to toggle the **Live Info Inspector** (ID, description, members, quick actions), `1`–`9` instant jump in `NORMAL` mode, `Esc`/`Ctrl+[` to toggle `INSERT ↔ NORMAL`, `?` for inline keymap help. Can be toggled anytime under **Settings → Shortcuts**.
 
 > [!NOTE]
 > **Vimium / Vimium-C, Slack & VK Teams compatibility:**
