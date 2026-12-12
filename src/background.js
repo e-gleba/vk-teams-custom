@@ -13,7 +13,9 @@
   const LOG_KEY = 'debugLog';
   const DEBUG_KEY = 'debugLogging';
   const SCRIPT_ID = 'vk-teams-custom-content';
+  const TAP_SCRIPT_ID = 'vk-teams-custom-tap';
   const CONTENT_SCRIPTS = ['reactions.js', 'rapi.js', 'emoji-data.js', 'emoji-browser.js', 'chat-picker.js', 'quick-switcher.js', 'content.js'];
+  const TAP_SCRIPTS = ['page-tap.js'];
   const BUNDLED_UNICODE_VERSION = 18;
   const TTL_MS = 7 * 24 * 60 * 60 * 1000;
   const LOG_LIMIT = 80;
@@ -147,9 +149,9 @@
       if (await hasOriginPermission(item.origin)) grantedMatches.push(`${item.origin}/*`);
     }
     try {
-      const existing = await api.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID] }).catch(() => []);
+      const existing = await api.scripting.getRegisteredContentScripts({ ids: [SCRIPT_ID, TAP_SCRIPT_ID] }).catch(() => []);
       if (existing.length) {
-        await api.scripting.unregisterContentScripts({ ids: [SCRIPT_ID] });
+        await api.scripting.unregisterContentScripts({ ids: existing.map((s) => s.id) });
       }
       if (grantedMatches.length) {
         await api.scripting.registerContentScripts([{
@@ -159,6 +161,14 @@
           runAt: 'document_idle',
           persistAcrossSessions: true,
         }]);
+        await api.scripting.registerContentScripts([{
+          id: TAP_SCRIPT_ID,
+          matches: grantedMatches,
+          js: TAP_SCRIPTS,
+          runAt: 'document_start',
+          world: 'MAIN',
+          persistAcrossSessions: true,
+        }]).catch(() => {});
       }
     } catch (err) {
       await appendLog('err', 'setup', `Script registration error: ${err?.message || err}`);
@@ -170,6 +180,7 @@
         const tabs = await api.tabs.query({ url: grantedMatches });
         for (const tab of tabs) {
           if (typeof tab.id !== 'number') continue;
+          await api.scripting.executeScript({ target: { tabId: tab.id }, files: TAP_SCRIPTS, world: 'MAIN' }).catch(() => {});
           await api.scripting.executeScript({ target: { tabId: tab.id }, files: CONTENT_SCRIPTS }).catch(() => {});
         }
       } catch {

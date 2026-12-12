@@ -1,4 +1,5 @@
 // Vim-like Quick Switcher (Ctrl+K / Cmd+K) for VK Teams / VK Workspace web.
+// Powered by a passive real-time event-stream chat index (page-tap.js) + live RAPI search/actions + DOM fallback.
 // Isolated Shadow DOM UI, Vimium/Slack/VK Teams conflict-free shortcuts (e.code), zero innerHTML.
 globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   'use strict';
@@ -10,7 +11,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   const ENABLED_KEY = 'quickSwitcherEnabled';
   const THEME_KEY = 'setupTheme';
   const MRU_KEY = `switcherMru:${INSTANCE}`;
+  const INDEX_KEY = `chatIndex:${INSTANCE}`;
+  const TAP_CHANNEL = '__vkTeamsCustomTap';
   const MRU_LIMIT = 30;
+  const INDEX_LIMIT = 400;
   const SVG_NS = 'http://www.w3.org/2000/svg';
   const SN_RE = /[\w.+-]+@[\w.-]+/;
   const CHAT_SN_ATTRS = ['data-sn', 'data-chat-sn', 'data-dialog-id', 'data-aimid', 'data-contact-sn', 'data-chat-id'];
@@ -23,7 +27,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   const ARCHIVE_LABEL_RE = /^(?:archive|archived|archived chats|архив)$/i;
   const FAVORITES_LABEL_RE = /^(?:favorites|favourites|saved messages|избранное)$/i;
 
-  // Standalone EN + RU timestamp/date tokens (matched on individual leaf text nodes).
   const TIMESTAMP_RE = new RegExp([
     '^\\d{1,2}:\\d{2}(?:\\s?[ap]m)?$',
     '^(?:yesterday|today|just now|now|вчера|сегодня|только что|сейчас)$',
@@ -33,19 +36,26 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     '^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)\\s+\\d{1,2}(?:,?\\s+\\d{2,4})?$',
   ].join('|'), 'i');
 
-  // Belt-and-suspenders stripper if a build glues an unambiguous timestamp directly onto the end of a title node.
   const GLUED_TIMESTAMP_RE = /^(.{2,}?)(yesterday|today|вчера|сегодня|\d{1,2}:\d{2}|\d{2}\.\d{2}\.\d{2,4})$/i;
 
   const TABS = [
     { id: 'all', label: 'All' },
     { id: 'unread', label: 'Unread' },
     { id: 'people', label: 'People' },
+    { id: 'archived', label: 'Archived' },
     { id: 'commands', label: 'Commands' },
   ];
 
   let enabled = true;
   let themePref = 'system';
   let mru = [];
+  let mySn = '';
+  let hasApiSnapshot = false;
+  // Authoritative chat index keyed by SN (populated from page-tap.js buddylist/histDlgState + persisted).
+  const apiChats = new Map();
+  const personNames = new Map();
+  let persistTimer = 0;
+
   let currentChat = null;
   let previousChat = null;
   let routeTemplate = null; // { kind: 'hash' | 'path', template: string }
@@ -108,6 +118,120 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
   function normalizeText(value) {
     return String(value ?? '').toLowerCase().replace(/ё/g, 'е').trim();
+  }
+
+  function formatUnixTime(sec) {
+    if (!Number.isFinite(sec) || sec <= 0) return '';
+    const d = new Date(sec * 1000);
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const ms = d.getTime();
+    if (ms >= startOfToday) {
+      return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+    }
+    if (ms >= startOfToday - 86400000) return 'yesterday';
+    if (d.getFullYear() === now.getFullYear()) {
+      return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    }
+    return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getFullYear()).slice(-2)}`;
+  }
+
+  function inferKind(sn, chatType) {
+    if (mySn && sn === mySn) return 'favorite';
+    if (chatType === 'channel') return 'channel';
+    if (sn.endsWith('@chat.agent')) return 'group';
+    if (!sn.includes('@') && /^[A-Za-z0-9_.-]{1,64}$/.test(sn)) return 'bot';
+    return 'person';
+  }
+
+  function schedulePersistIndex() {
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      const list = [...apiChats.values()]
+        .sort((a, b) => (b.lastAt || 0) - (a.lastAt || 0))
+        .slice(0, INDEX_LIMIT);
+      void api.storage?.local?.set({ [INDEX_KEY]: { mySn, hasApiSnapshot, chats: list } }).catch?.(() => {});
+    }, 800);
+  }
+
+  function applyTapPayload(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    let changed = false;
+    if (typeof payload.mySn === 'string' && payload.mySn) {
+      mySn = payload.mySn;
+      changed = true;
+    }
+    if (payload.hasFullSnapshot) {
+      hasApiSnapshot = true;
+      changed = true;
+    }
+    if (payload.persons && typeof payload.persons === 'object') {
+      for (const [sn, friendly] of Object.entries(payload.persons)) {
+        if (sn && typeof friendly === 'string' && friendly) {
+          personNames.set(sn, friendly);
+          const existing = apiChats.get(sn);
+          if (existing && (!existing.name || existing.name === sn)) {
+            existing.name = friendly;
+            changed = true;
+          }
+        }
+      }
+    }
+    for (const rec of Array.isArray(payload.chats) ? payload.chats : []) {
+      const sn = typeof rec?.sn === 'string' ? rec.sn.trim() : '';
+      if (!sn) continue;
+      const prev = apiChats.get(sn) || {
+        sn,
+        name: personNames.get(sn) || sn,
+        kind: inferKind(sn, rec.chatType),
+        unread: 0,
+        attention: false,
+        mentions: 0,
+        archived: false,
+        muted: false,
+        pinned: false,
+        lastMsgId: '',
+        lastAt: 0,
+        lastText: '',
+      };
+      if (rec.name && (rec.name !== sn || !prev.name || prev.name === sn)) prev.name = rec.name;
+      if (rec.chatType) prev.kind = inferKind(sn, rec.chatType);
+      else if (mySn && sn === mySn) prev.kind = 'favorite';
+      if (typeof rec.unread === 'number') prev.unread = Math.max(0, rec.unread);
+      if (typeof rec.attention === 'boolean') prev.attention = rec.attention;
+      if (typeof rec.mentions === 'number') prev.mentions = Math.max(0, rec.mentions);
+      if (typeof rec.archived === 'boolean') prev.archived = rec.archived;
+      if (typeof rec.muted === 'boolean') prev.muted = rec.muted;
+      if (typeof rec.pinned === 'boolean') prev.pinned = rec.pinned;
+      if (rec.lastMsgId) prev.lastMsgId = String(rec.lastMsgId);
+      if (typeof rec.lastAt === 'number' && rec.lastAt >= (prev.lastAt || 0)) {
+        prev.lastAt = rec.lastAt;
+        if (rec.lastText) prev.lastText = rec.lastText;
+      } else if (rec.lastText && !prev.lastText) {
+        prev.lastText = rec.lastText;
+      }
+      apiChats.set(sn, prev);
+      changed = true;
+    }
+    for (const sn of Array.isArray(payload.hidden) ? payload.hidden : []) {
+      if (apiChats.delete(sn)) changed = true;
+    }
+    if (Array.isArray(payload.archivedSns)) {
+      for (const sn of payload.archivedSns) {
+        const entry = apiChats.get(sn);
+        if (entry) { entry.archived = true; changed = true; }
+      }
+    }
+    if (Array.isArray(payload.unarchivedSns)) {
+      for (const sn of payload.unarchivedSns) {
+        const entry = apiChats.get(sn);
+        if (entry) { entry.archived = false; changed = true; }
+      }
+    }
+    if (changed) {
+      schedulePersistIndex();
+      if (modal?.refresh) modal.refresh();
+    }
   }
 
   // Fuzzy match returning { score, ranges } or null. Supports Cyrillic (ё=е) and multi-word queries.
@@ -303,8 +427,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return { url: '', hasVisual };
   }
 
-  // Zero-reflow leaf text walker: separates chat title, timestamp, and preview cleanly
-  // without concatenating sibling spans (e.g. prevents "engine-core" + "yesterday" -> "engine-coreyesterday").
+  // Zero-reflow leaf text walker: separates chat title, timestamp, and preview cleanly.
   function extractStructuredText(el) {
     const nameParts = [];
     const previewParts = [];
@@ -328,10 +451,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         continue;
       }
 
-      // Skip single/two-char monogram letters inside avatar containers
       if (raw.length <= 2 && parent.closest('[class*="avatar" i], [class*="photo" i]')) continue;
 
-      // Classify by closest semantic leaf element
       if (/(?:title|name|friendly|caption)/i.test(parentCls) || parent.tagName === 'STRONG') {
         nameParts.push(raw);
       } else if (/(?:last|preview|message|snippet|sub|draft|body|desc)/i.test(parentCls)) {
@@ -346,14 +467,12 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const restOther = nameParts.length ? otherParts : otherParts.slice(1);
     let preview = [...previewParts, ...extraName, ...restOther].join(' ').replace(/\s+/g, ' ').trim();
 
-    // Belt-and-suspenders peel if a timestamp was literally glued into the same text node
     const glued = name.match(GLUED_TIMESTAMP_RE);
     if (glued) {
       name = glued[1].trim();
       if (!time) time = glued[2].trim();
     }
 
-    // Avoid repeating the chat name verbatim as the preview
     if (preview && normalizeText(preview) === normalizeText(name)) preview = '';
 
     return { name: name.slice(0, 80), preview: preview.slice(0, 100), time: time.slice(0, 24) };
@@ -372,12 +491,11 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const { unread, mentioned } = extractUnread(el);
     const avatar = extractAvatar(el);
 
-    // Filter out non-chat section headers like "Chats" / "Чаты" / "Pinned"
     if (!sn && SECTION_LABEL_RE.test(name) && !preview && !time && !unread) return null;
     if (!sn && !avatar.hasVisual && !preview && !time) return null;
 
     const isArchive = !sn && ARCHIVE_LABEL_RE.test(name);
-    const isFavorites = FAVORITES_LABEL_RE.test(name);
+    const isFavorites = FAVORITES_LABEL_RE.test(name) || Boolean(mySn && sn === mySn);
     const active = ACTIVE_ITEM_RE.test(cls)
       || el.getAttribute('aria-selected') === 'true'
       || el.getAttribute('aria-current') === 'page'
@@ -396,6 +514,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       time,
       unread,
       mentioned,
+      archived: false,
+      muted: false,
       active,
       avatar: avatar.url,
       kind,
@@ -423,7 +543,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return document.body;
   }
 
-  // Fast, scoped, multi-strategy scanner for VK Teams Web sidebar dialogs.
   function scanSidebarChats() {
     const root = findSidebarRoot();
     const candidates = new Set();
@@ -456,7 +575,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     const seenKeys = new Set();
     for (const el of candidates) {
       if (!el.isConnected) continue;
-      // Skip wrapper containers that contain multiple candidate rows
       if (el.querySelector('[role="listitem"], [role="option"]')) continue;
       const rect = el.getBoundingClientRect();
       if (rect.width < 110 || rect.height < 34 || rect.height > 120) continue;
@@ -469,6 +587,101 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       items.push(meta);
     }
     return items;
+  }
+
+  // Unified chat list: API event-stream index (ALL chats, exact unreads/archive) enriched with live DOM refs.
+  function collectAllChats(sidebarSnapshot) {
+    const sidebar = sidebarSnapshot ?? scanSidebarChats();
+    const byKey = new Map();
+    const byName = new Map();
+    const mruRank = new Map();
+    mru.forEach((item, idx) => {
+      const key = item.sn || `name:${normalizeText(item.name)}`;
+      mruRank.set(key, MRU_LIMIT - idx);
+    });
+
+    // 1. Authoritative API chat index (all chats across the account)
+    for (const entry of apiChats.values()) {
+      const unread = entry.unread || 0;
+      const mentioned = (entry.mentions || 0) > 0;
+      const item = {
+        sn: entry.sn,
+        name: entry.name || personNames.get(entry.sn) || entry.sn,
+        subtitle: entry.lastText || (entry.sn !== entry.name ? entry.sn : ''),
+        time: formatUnixTime(entry.lastAt),
+        lastAt: entry.lastAt || 0,
+        lastMsgId: entry.lastMsgId || '',
+        unread,
+        attention: Boolean(entry.attention),
+        mentioned,
+        archived: Boolean(entry.archived),
+        muted: Boolean(entry.muted),
+        pinned: Boolean(entry.pinned),
+        active: Boolean(currentChat?.sn && entry.sn === currentChat.sn),
+        avatar: '',
+        kind: entry.kind || inferKind(entry.sn, ''),
+        source: 'api',
+        el: null,
+        mruBoost: mruRank.get(entry.sn) ?? 0,
+      };
+      byKey.set(entry.sn, item);
+      byName.set(normalizeText(item.name), item);
+    }
+
+    // 2. Merge live visible sidebar DOM chats (attaches direct clickable DOM element & avatar)
+    for (const domChat of sidebar) {
+      const normName = normalizeText(domChat.name);
+      const existing = (domChat.sn && byKey.get(domChat.sn)) || byName.get(normName);
+      if (existing) {
+        existing.el = domChat.el;
+        if (domChat.avatar && !existing.avatar) existing.avatar = domChat.avatar;
+        if (domChat.active) existing.active = true;
+        if (!existing.subtitle && domChat.subtitle) existing.subtitle = domChat.subtitle;
+        if (!existing.time && domChat.time) existing.time = domChat.time;
+        // If API hasn't delivered a count yet, trust live DOM badge
+        if (!hasApiSnapshot && domChat.unread > existing.unread) existing.unread = domChat.unread;
+        if (domChat.mentioned) existing.mentioned = true;
+      } else {
+        const key = domChat.sn || `name:${normName}`;
+        byKey.set(key, {
+          ...domChat,
+          lastAt: 0,
+          lastMsgId: '',
+          attention: false,
+          pinned: false,
+          mruBoost: mruRank.get(key) ?? 0,
+        });
+      }
+    }
+
+    // 3. Merge MRU visited chats not already present
+    for (const entry of mru) {
+      const key = entry.sn || `name:${normalizeText(entry.name)}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          sn: entry.sn,
+          name: entry.name,
+          subtitle: entry.subtitle || entry.sn || '',
+          time: '',
+          lastAt: 0,
+          lastMsgId: '',
+          unread: 0,
+          attention: false,
+          mentioned: false,
+          archived: false,
+          muted: false,
+          pinned: false,
+          active: Boolean(currentChat?.sn && entry.sn === currentChat.sn),
+          avatar: '',
+          kind: entry.kind || 'chat',
+          source: 'recent',
+          el: null,
+          mruBoost: mruRank.get(key) ?? 0,
+        });
+      }
+    }
+
+    return [...byKey.values()];
   }
 
   function learnRouteFromLocation() {
@@ -489,6 +702,15 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       // ignore malformed URL
     }
     return '';
+  }
+
+  function getActiveChatRecord() {
+    const urlSn = learnRouteFromLocation();
+    const sn = urlSn || currentChat?.sn || '';
+    if (sn && apiChats.has(sn)) return apiChats.get(sn);
+    const activeDom = scanSidebarChats().find((c) => c.active);
+    if (activeDom) return activeDom;
+    return currentChat;
   }
 
   function recordVisit(chat) {
@@ -515,11 +737,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
   function syncActiveFromLocation() {
     const sn = learnRouteFromLocation();
-    if (!sn) return;
-    if (currentChat?.sn === sn) return;
-    const sidebar = scanSidebarChats();
-    const match = sidebar.find((item) => item.sn === sn);
-    recordVisit(match || { sn, name: sn, subtitle: '', kind: sn.endsWith('@chat.agent') ? 'group' : 'chat' });
+    if (!sn || currentChat?.sn === sn) return;
+    const apiRec = apiChats.get(sn);
+    if (apiRec) {
+      recordVisit(apiRec);
+      return;
+    }
+    const match = scanSidebarChats().find((item) => item.sn === sn);
+    recordVisit(match || { sn, name: personNames.get(sn) || sn, subtitle: '', kind: inferKind(sn, '') });
   }
 
   function focusComposer() {
@@ -607,8 +832,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     if (item.sn) {
       learnRouteFromLocation();
       if (routeTemplate?.kind === 'hash') {
-        const nextHash = routeTemplate.template.replace('{sn}', encodeURIComponent(item.sn));
-        location.hash = nextHash;
+        location.hash = routeTemplate.template.replace('{sn}', encodeURIComponent(item.sn));
         recordVisit(item);
         scheduleFocusComposer(120);
         return true;
@@ -621,7 +845,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         scheduleFocusComposer(120);
         return true;
       }
-      if (populateNativeSearch(item.sn || item.name)) {
+      if (populateNativeSearch(item.name || item.sn)) {
         showToast(`Searching "${item.name}" in VK Teams`);
         return true;
       }
@@ -630,10 +854,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return false;
   }
 
+  function isRealUnread(chat) {
+    return chat.kind !== 'archive' && !chat.archived && (chat.unread > 0 || chat.attention || chat.mentioned);
+  }
+
   function jumpUnread(direction = 1) {
-    const chats = scanSidebarChats().filter((c) => c.kind !== 'archive' && (c.unread > 0 || c.mentioned));
+    const chats = collectAllChats().filter(isRealUnread);
     if (!chats.length) {
-      showToast('No unread chats');
+      showToast('All caught up — no unread chats');
       return false;
     }
     const activeIdx = chats.findIndex((c) => c.active || (currentChat?.sn && c.sn === currentChat.sn));
@@ -648,8 +876,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
   function jumpPreviousChat() {
     if (previousChat) {
-      const target = { ...previousChat };
-      navigateToChat(target);
+      navigateToChat({ ...previousChat });
       return true;
     }
     const fallback = mru.find((item) => item.sn !== currentChat?.sn || item.name !== currentChat?.name);
@@ -661,6 +888,96 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     return false;
   }
 
+  async function markCurrentRead() {
+    const active = getActiveChatRecord();
+    if (!active?.sn || !rapi?.markChatRead) {
+      showToast('Open a chat first to mark it read');
+      return;
+    }
+    const res = await rapi.markChatRead(active.sn, active.lastMsgId);
+    if (res.ok) {
+      const rec = apiChats.get(active.sn);
+      if (rec) { rec.unread = 0; rec.attention = false; rec.mentions = 0; schedulePersistIndex(); }
+      showToast(`Marked "${active.name || active.sn}" as read`);
+    } else {
+      showToast(res.error || 'Could not mark chat as read');
+    }
+  }
+
+  async function markAllUnreadRead() {
+    if (!rapi?.markChatRead) return;
+    const unreads = collectAllChats().filter((c) => isRealUnread(c) && c.sn);
+    if (!unreads.length) {
+      showToast('No unread chats to mark read');
+      return;
+    }
+    showToast(`Marking ${unreads.length} chat${unreads.length === 1 ? '' : 's'} as read…`);
+    let done = 0;
+    await Promise.all(unreads.slice(0, 25).map(async (chat) => {
+      const res = await rapi.markChatRead(chat.sn, chat.lastMsgId).catch(() => ({ ok: false }));
+      if (res.ok) {
+        done++;
+        const rec = apiChats.get(chat.sn);
+        if (rec) { rec.unread = 0; rec.attention = false; rec.mentions = 0; }
+      }
+    }));
+    schedulePersistIndex();
+    showToast(`Marked ${done} of ${unreads.length} chats as read`);
+  }
+
+  async function toggleMuteCurrent() {
+    const active = getActiveChatRecord();
+    if (!active?.sn || !rapi?.setChatMuted) {
+      showToast('Open a chat first to mute/unmute');
+      return;
+    }
+    const nextMuted = !active.muted;
+    const res = await rapi.setChatMuted(active.sn, nextMuted);
+    if (res.ok) {
+      const rec = apiChats.get(active.sn);
+      if (rec) { rec.muted = nextMuted; schedulePersistIndex(); }
+      showToast(`${nextMuted ? 'Muted' : 'Unmuted'} "${active.name || active.sn}"`);
+    } else {
+      showToast(res.error || 'Could not update mute state');
+    }
+  }
+
+  async function toggleArchiveCurrent() {
+    const active = getActiveChatRecord();
+    if (!active?.sn || !rapi?.setChatArchived) {
+      showToast('Open a chat first to archive/unarchive');
+      return;
+    }
+    const nextArchived = !active.archived;
+    const res = await rapi.setChatArchived(active.sn, nextArchived);
+    if (res.ok) {
+      const rec = apiChats.get(active.sn);
+      if (rec) { rec.archived = nextArchived; schedulePersistIndex(); }
+      showToast(`${nextArchived ? 'Archived' : 'Unarchived'} "${active.name || active.sn}"`);
+    } else {
+      showToast(res.error || 'Could not update archive state');
+    }
+  }
+
+  function openFavorites() {
+    if (mySn) {
+      navigateToChat({ sn: mySn, name: 'Favorites', kind: 'favorite' });
+      return;
+    }
+    const fav = collectAllChats().find((c) => c.kind === 'favorite');
+    if (fav) navigateToChat(fav);
+    else showToast('Favorites chat not indexed yet');
+  }
+
+  async function copyCurrentChatLink() {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      showToast('Copied chat link to clipboard');
+    } catch {
+      showToast('Could not copy link');
+    }
+  }
+
   function openExtensionSettings() {
     try {
       api.runtime?.sendMessage?.({ type: 'setup:open' });
@@ -670,11 +987,13 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   function buildCommands() {
+    const active = getActiveChatRecord();
+    const activeLabel = active?.name ? ` (${active.name})` : '';
     return [
       {
         id: 'cmd:next-unread',
         name: 'Jump to next unread chat',
-        subtitle: 'Navigate to the next chat with unread messages',
+        subtitle: 'Navigate across all unread non-archived chats',
         shortcut: 'Alt+Shift+J',
         kind: 'command',
         run: () => jumpUnread(1),
@@ -682,7 +1001,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       {
         id: 'cmd:prev-unread',
         name: 'Jump to previous unread chat',
-        subtitle: 'Navigate to the previous chat with unread messages',
+        subtitle: 'Navigate backward through unread non-archived chats',
         shortcut: 'Alt+Shift+K',
         kind: 'command',
         run: () => jumpUnread(-1),
@@ -696,12 +1015,68 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         run: () => jumpPreviousChat(),
       },
       {
+        id: 'cmd:mark-read',
+        name: `Mark current chat as read${activeLabel}`,
+        subtitle: 'Clear unread counter via VK Teams API (setDlgState)',
+        shortcut: '',
+        kind: 'command',
+        run: () => void markCurrentRead(),
+      },
+      {
+        id: 'cmd:mark-all-read',
+        name: 'Mark all unread chats as read',
+        subtitle: 'Clear all non-archived unread chats at once',
+        shortcut: '',
+        kind: 'command',
+        run: () => void markAllUnreadRead(),
+      },
+      {
+        id: 'cmd:toggle-mute',
+        name: `${active?.muted ? 'Unmute' : 'Mute'} current chat${activeLabel}`,
+        subtitle: 'Toggle notifications for the active chat',
+        shortcut: '',
+        kind: 'command',
+        run: () => void toggleMuteCurrent(),
+      },
+      {
+        id: 'cmd:toggle-archive',
+        name: `${active?.archived ? 'Unarchive' : 'Archive'} current chat${activeLabel}`,
+        subtitle: 'Move the active chat to or from Archive',
+        shortcut: '',
+        kind: 'command',
+        run: () => void toggleArchiveCurrent(),
+      },
+      {
+        id: 'cmd:favorites',
+        name: 'Open Favorites / Saved Messages',
+        subtitle: 'Jump to your personal notes chat',
+        shortcut: '',
+        kind: 'command',
+        run: () => openFavorites(),
+      },
+      {
+        id: 'cmd:copy-link',
+        name: 'Copy link to current chat',
+        subtitle: 'Copy the current VK Teams URL to clipboard',
+        shortcut: '',
+        kind: 'command',
+        run: () => void copyCurrentChatLink(),
+      },
+      {
         id: 'cmd:focus-composer',
         name: 'Focus message input',
         subtitle: 'Move cursor straight to the active chat composer',
         shortcut: '',
         kind: 'command',
         run: () => focusComposer(),
+      },
+      {
+        id: 'cmd:sync-reload',
+        name: 'Sync full chat list (reload VK Teams tab)',
+        subtitle: 'Captures complete buddylist + unread counts on load',
+        shortcut: '',
+        kind: 'command',
+        run: () => location.reload(),
       },
       {
         id: 'cmd:settings',
@@ -728,7 +1103,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       if (toastEl) toastEl.style.opacity = '0';
-    }, 1800);
+    }, 2000);
   }
 
   function switcherStyles() {
@@ -759,6 +1134,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         --accent-soft: #edf4fd;
         --icon-bg: #eef4fc;
         --ok: #2c9647;
+        --muted-pill: #a9b3c0;
         --mark-bg: rgba(53, 132, 228, .18);
         --kbd-bg: #f1f3f6;
         --kbd-border: #d5dce4;
@@ -781,6 +1157,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         --accent-soft: rgba(76, 151, 240, .18);
         --icon-bg: rgba(76, 151, 240, .16);
         --ok: #4cc46b;
+        --muted-pill: #516175;
         --mark-bg: rgba(76, 151, 240, .28);
         --kbd-bg: #1e2a3a;
         --kbd-border: rgba(255, 255, 255, .14);
@@ -890,6 +1267,29 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         justify-content: center;
       }
 
+      .sync-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 7px 16px;
+        border-bottom: 1px solid var(--sep);
+        background: var(--accent-soft);
+        font-size: 12px;
+        color: var(--text);
+      }
+      .sync-btn {
+        appearance: none;
+        border: 0;
+        border-radius: 6px;
+        padding: 4px 10px;
+        background: var(--accent);
+        color: #fff;
+        font: 600 12px/1.2 inherit;
+        cursor: pointer;
+        flex: none;
+      }
+
       .list {
         flex: 1;
         min-height: 160px;
@@ -987,6 +1387,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+      }
+      .unread-pill.muted {
+        background: var(--muted-pill);
       }
       .source-tag {
         padding: 2px 7px;
@@ -1145,6 +1548,12 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     dialog.setAttribute('aria-label', 'Quick Switcher');
     dialog.dataset.mode = 'insert';
 
+    // Prevent clicking tabs/rows/buttons inside the dialog from stealing focus from <input>.
+    // This fixes both click-inside-dialog handling AND keeps Vimium paused during mouse clicks.
+    dialog.addEventListener('pointerdown', (e) => {
+      if (e.target !== input) e.preventDefault();
+    });
+
     // Search bar
     const searchBar = document.createElement('div');
     searchBar.className = 'search-bar';
@@ -1186,6 +1595,19 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       tabsEl.append(btn);
       tabButtons.set(tab.id, btn);
     }
+
+    // One-time sync banner when injected into an already-open tab before initial buddylist
+    const syncBar = document.createElement('div');
+    syncBar.className = 'sync-bar';
+    syncBar.hidden = true;
+    const syncText = document.createElement('span');
+    syncText.textContent = 'Showing visible chats only. Reload this tab once to index all chats & exact unreads.';
+    const syncBtn = document.createElement('button');
+    syncBtn.type = 'button';
+    syncBtn.className = 'sync-btn';
+    syncBtn.textContent = 'Reload tab';
+    syncBtn.addEventListener('click', () => location.reload());
+    syncBar.append(syncText, syncBtn);
 
     // List
     const listEl = document.createElement('div');
@@ -1243,7 +1665,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     });
     statusline.append(statusLeft, helpBtn);
 
-    dialog.append(searchBar, tabsEl, listEl, helpEl, statusline);
+    dialog.append(searchBar, tabsEl, syncBar, listEl, helpEl, statusline);
     root.append(dialog);
 
     host.addEventListener('pointerdown', (e) => {
@@ -1280,9 +1702,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       statusHint.textContent = mode === 'normal'
         ? 'j/k move · gg/G ends · 1-9 jump · i search · ? keys · q close'
         : '^J/^K move · ↵ open · Tab scope · Esc normal';
-      // Keep focus on the real <input> in BOTH modes (with hidden caret in NORMAL)
-      // so extensions like Vimium / Vimium-C see an active editable element and
-      // never hijack j/k/gg/G/o/r/u/? while the switcher is open.
       input.focus({ preventScroll: true });
     }
 
@@ -1304,56 +1723,31 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       return { effectiveTab: activeTab, text: trimmed };
     }
 
-    function mergedLocalChats() {
-      const byKey = new Map();
-      const mruRank = new Map();
-      mru.forEach((item, idx) => {
-        const key = item.sn || `name:${normalizeText(item.name)}`;
-        mruRank.set(key, MRU_LIMIT - idx);
-      });
-
-      for (const chat of sidebarChats) {
-        const key = chat.sn || `name:${normalizeText(chat.name)}`;
-        byKey.set(key, { ...chat, mruBoost: mruRank.get(key) ?? 0 });
-      }
-      for (const entry of mru) {
-        const key = entry.sn || `name:${normalizeText(entry.name)}`;
-        if (!byKey.has(key)) {
-          byKey.set(key, {
-            sn: entry.sn,
-            name: entry.name,
-            subtitle: entry.subtitle || entry.sn || '',
-            time: '',
-            unread: 0,
-            mentioned: false,
-            active: Boolean(currentChat?.sn && entry.sn === currentChat.sn),
-            avatar: '',
-            kind: entry.kind || 'chat',
-            source: 'recent',
-            el: null,
-            mruBoost: mruRank.get(key) ?? 0,
-          });
-        }
-      }
-      return [...byKey.values()];
-    }
-
     function computeItems() {
       const { effectiveTab, text } = parseQuery(input.value);
-      const localChats = mergedLocalChats();
-      const unreadTotal = localChats.filter((c) => c.kind !== 'archive' && (c.unread > 0 || c.mentioned)).length;
-      unreadBadge.hidden = unreadTotal === 0;
-      unreadBadge.textContent = String(unreadTotal);
+      const allChats = collectAllChats(sidebarChats);
+      const unreadChats = allChats.filter(isRealUnread);
+      const archivedChats = allChats.filter((c) => c.archived || c.kind === 'archive');
+
+      unreadBadge.hidden = unreadChats.length === 0;
+      unreadBadge.textContent = String(unreadChats.length);
+
+      const archTab = tabButtons.get('archived');
+      if (archTab) archTab.hidden = archivedChats.length === 0 && activeTab !== 'archived';
+
+      syncBar.hidden = hasApiSnapshot || apiChats.size > 0 || effectiveTab === 'commands';
 
       let pool = [];
       if (effectiveTab === 'commands') {
         pool = commands;
       } else if (effectiveTab === 'unread') {
-        pool = localChats.filter((c) => c.kind !== 'archive' && (c.unread > 0 || c.mentioned));
+        pool = unreadChats;
+      } else if (effectiveTab === 'archived') {
+        pool = archivedChats;
       } else if (effectiveTab === 'people') {
         const seen = new Set();
-        for (const c of localChats) {
-          if (c.kind === 'group' || c.kind === 'archive') continue;
+        for (const c of allChats) {
+          if (c.kind === 'group' || c.kind === 'channel' || c.kind === 'archive' || c.archived) continue;
           const k = c.sn || `name:${normalizeText(c.name)}`;
           seen.add(k);
           pool.push(c);
@@ -1365,8 +1759,10 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           pool.push(r);
         }
       } else {
+        // 'all': non-archived chats by default; archived chats still surface when searched explicitly
         const seen = new Set();
-        for (const c of localChats) {
+        for (const c of allChats) {
+          if (!text && (c.archived || c.kind === 'archive')) continue;
           const k = c.sn || `name:${normalizeText(c.name)}`;
           seen.add(k);
           pool.push(c);
@@ -1388,13 +1784,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           .map((item) => ({
             item,
             ranges: [],
-            score: (item.kind === 'archive' ? -80 : 0)
-              + (item.kind !== 'archive' && item.unread > 0 ? 120 : 0)
-              + (item.mentioned ? 60 : 0)
+            score: (item.mentioned ? 220 : 0)
+              + (isRealUnread(item) ? (item.muted ? 60 : 140) : 0)
+              + (item.pinned ? 30 : 0)
               + (item.mruBoost || 0) * 3
+              + (item.lastAt ? Math.min(40, Math.floor(item.lastAt / 86400) % 40) : 0)
               - (item.active ? 25 : 0),
           }))
-          .sort((a, b) => b.score - a.score);
+          .sort((a, b) => b.score - a.score || (b.item.lastAt || 0) - (a.item.lastAt || 0));
       }
 
       const ranked = [];
@@ -1408,9 +1805,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           subMatch ? subMatch.score : 0,
           snMatch ? snMatch.score + 15 : 0,
         );
-        const boost = (item.kind !== 'archive' && item.unread > 0 ? 35 : 0)
+        const boost = (isRealUnread(item) ? 35 : 0)
           + (item.mruBoost || 0) * 2
-          + (item.source === 'sidebar' ? 15 : 0);
+          + (item.archived ? -20 : 10);
         ranked.push({
           item,
           ranges: nameMatch?.ranges ?? [],
@@ -1418,7 +1815,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         });
       }
       ranked.sort((a, b) => b.score - a.score);
-      return ranked.slice(0, 40);
+      return ranked.slice(0, 50);
     }
 
     function activateItem(entry) {
@@ -1432,7 +1829,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       }
     }
 
-    // O(1) selection update — touches only the previous and next DOM nodes.
     function setSelection(nextIndex, { scroll = true } = {}) {
       if (!visibleItems.length) return;
       const clamped = Math.max(0, Math.min(nextIndex, visibleItems.length - 1));
@@ -1460,8 +1856,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         const empty = document.createElement('div');
         empty.className = 'empty';
         if (effectiveTab === 'unread' && !text) empty.textContent = 'All caught up — no unread chats.';
+        else if (effectiveTab === 'archived' && !text) empty.textContent = 'No archived chats indexed.';
         else if (effectiveTab === 'people' && text.length < 2) empty.textContent = 'Type 2+ characters to search VK Teams directory.';
-        else empty.textContent = text ? `No matches for "${text}".` : 'No chats found in sidebar yet.';
+        else empty.textContent = text ? `No matches for "${text}".` : 'No chats indexed yet. Reload the tab once to sync.';
         listEl.replaceChildren(empty);
         return;
       }
@@ -1478,7 +1875,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         avatar.className = 'avatar';
         if (item.kind === 'command') {
           avatar.append(createSvg(ICONS.command));
-        } else if (item.kind === 'archive') {
+        } else if (item.kind === 'archive' || item.archived) {
           avatar.append(createSvg(ICONS.archive));
         } else if (item.kind === 'favorite') {
           avatar.append(createSvg(ICONS.favorite));
@@ -1492,7 +1889,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
             avatar.textContent = initialsFor(item.name);
           }, { once: true });
           avatar.append(img);
-        } else if (item.kind === 'group') {
+        } else if (item.kind === 'group' || item.kind === 'channel') {
           avatar.append(createSvg(ICONS.group));
         } else {
           avatar.textContent = initialsFor(item.name);
@@ -1522,15 +1919,15 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           timeEl.textContent = item.time;
           right.append(timeEl);
         }
-        if (item.source === 'directory') {
+        if (item.archived) {
+          const tag = document.createElement('span');
+          tag.className = 'source-tag';
+          tag.textContent = 'Archived';
+          right.append(tag);
+        } else if (item.source === 'directory') {
           const tag = document.createElement('span');
           tag.className = 'source-tag';
           tag.textContent = 'Directory';
-          right.append(tag);
-        } else if (item.source === 'recent') {
-          const tag = document.createElement('span');
-          tag.className = 'source-tag';
-          tag.textContent = 'Recent';
           right.append(tag);
         }
         if (item.shortcut) {
@@ -1547,9 +1944,14 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         }
         if (item.unread > 0) {
           const pill = document.createElement('span');
-          pill.className = 'unread-pill';
+          pill.className = item.muted ? 'unread-pill muted' : 'unread-pill';
           pill.textContent = item.unread > 99 ? '99+' : String(item.unread);
           right.append(pill);
+        } else if (item.attention) {
+          const dot = document.createElement('span');
+          dot.className = 'unread-pill';
+          dot.textContent = '•';
+          right.append(dot);
         }
         if (idx < 9) {
           const num = document.createElement('span');
@@ -1571,7 +1973,7 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     function scheduleRemoteSearch() {
       clearTimeout(remoteTimer);
       const { effectiveTab, text } = parseQuery(input.value);
-      if (effectiveTab === 'commands' || effectiveTab === 'unread' || text.length < 2 || !rapi) {
+      if (effectiveTab === 'commands' || effectiveTab === 'unread' || effectiveTab === 'archived' || text.length < 2 || !rapi) {
         remoteAbort?.abort();
         loadingDot.hidden = true;
         if (text.length < 2 && remoteResults.length) {
@@ -1589,8 +1991,8 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
         loadingDot.hidden = false;
         try {
           const [people, dialogs] = await Promise.all([
-            rapi.searchPeople(text, { limit: 12, signal }).catch(() => []),
-            effectiveTab === 'all' ? rapi.searchDialogs(text, { pagesize: 8, signal }).catch(() => []) : Promise.resolve([]),
+            rapi.searchPeople(text, { limit: 15, signal }).catch(() => []),
+            effectiveTab === 'all' ? rapi.searchDialogs(text, { pagesize: 10, signal }).catch(() => []) : Promise.resolve([]),
           ]);
           if (signal.aborted || !modal) return;
           const merged = [];
@@ -1621,9 +2023,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     input.addEventListener('pointerdown', () => {
       if (mode !== 'insert') setMode('insert');
     });
-    // If another extension (e.g. Vimium's Esc handler) explicitly blurs our input
-    // onto document.body (relatedTarget === null) while the modal is open, treat it
-    // as Esc and reclaim focus onto the input so Vimium stays dormant in NORMAL mode.
+    // If Vimium's Esc handler explicitly blurs our input (relatedTarget === null),
+    // never close on stray clicks (dialog pointerdown already prevents input blur on clicks);
+    // handle it cleanly as Esc: INSERT (with query) -> NORMAL, otherwise close.
     input.addEventListener('blur', (e) => {
       if (!modal || document.visibilityState === 'hidden') return;
       if (e.relatedTarget) return;
@@ -1633,14 +2035,22 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
           if (modal) input.focus({ preventScroll: true });
         });
       } else {
-        closeModal({ restoreFocus: true });
+        // Reclaim focus instead of unexpectedly closing on non-Esc blurs
+        queueMicrotask(() => {
+          if (modal && document.hasFocus()) input.focus({ preventScroll: true });
+        });
       }
     });
 
+    function visibleTabIds() {
+      return TABS.filter((t) => !tabButtons.get(t.id)?.hidden).map((t) => t.id);
+    }
+
     function cycleTab(dir) {
-      const idx = TABS.findIndex((t) => t.id === activeTab);
-      const next = TABS[(idx + dir + TABS.length) % TABS.length];
-      setTab(next.id);
+      const ids = visibleTabIds();
+      const idx = ids.indexOf(activeTab);
+      const next = ids[(idx + dir + ids.length) % ids.length];
+      setTab(next);
     }
 
     function onKeyDown(e) {
@@ -1785,20 +2195,24 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
 
     window.addEventListener('keydown', onKeyDown, true);
     document.body.append(host);
-    modal = { host, previousFocus, abortController: { abort: () => { clearTimeout(remoteTimer); remoteAbort?.abort(); } }, onKeyDown };
+    modal = {
+      host,
+      previousFocus,
+      abortController: { abort: () => { clearTimeout(remoteTimer); remoteAbort?.abort(); } },
+      onKeyDown,
+      refresh: () => {
+        if (modal) renderList();
+      },
+    };
     setMode('insert');
     renderList();
     if (initialQuery) scheduleRemoteSearch();
   }
 
-  // Global non-conflicting shortcuts (layout-independent via e.code).
-  // Deliberately avoids all bare keys (used by Vimium / Vimium-C), browser tab/devtools
-  // shortcuts (Ctrl+T/W/L/R/Shift+K), and VK Teams formatting/call hotkeys (Ctrl+B/I/U/F/Shift+A).
   function onGlobalKeyDown(e) {
     if (!enabled || modal || e.isComposing || e.defaultPrevented) return;
     const code = e.code;
 
-    // Ctrl+K / Cmd+K -> Open Quick Switcher (Slack standard; unused by VK Teams & Vimium)
     if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && code === 'KeyK') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -1806,8 +2220,6 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
       return;
     }
 
-    // Alt+Shift+J/K (Vim) & Alt+Shift+ArrowDown/Up (Slack) -> Unread navigation
-    // Alt+Shift+H -> Previous chat (Vim Ctrl+^ alternate buffer)
     if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey) {
       if (code === 'KeyJ' || code === 'ArrowDown') {
         e.preventDefault();
@@ -1826,11 +2238,24 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
   }
 
   async function init() {
+    window.addEventListener('message', (event) => {
+      if (event.source !== window || event.origin !== location.origin) return;
+      if (event.data?.[TAP_CHANNEL] === 1) applyTapPayload(event.data);
+    });
+
     try {
-      const stored = await api.storage.local.get([ENABLED_KEY, THEME_KEY, MRU_KEY]);
+      const stored = await api.storage.local.get([ENABLED_KEY, THEME_KEY, MRU_KEY, INDEX_KEY]);
       if (typeof stored?.[ENABLED_KEY] === 'boolean') enabled = stored[ENABLED_KEY];
       if (typeof stored?.[THEME_KEY] === 'string') themePref = stored[THEME_KEY];
       if (Array.isArray(stored?.[MRU_KEY])) mru = stored[MRU_KEY].slice(0, MRU_LIMIT);
+      const cached = stored?.[INDEX_KEY];
+      if (cached && typeof cached === 'object') {
+        if (typeof cached.mySn === 'string') mySn = cached.mySn;
+        if (cached.hasApiSnapshot) hasApiSnapshot = true;
+        for (const entry of Array.isArray(cached.chats) ? cached.chats : []) {
+          if (entry?.sn) apiChats.set(entry.sn, entry);
+        }
+      }
     } catch {
       // use defaults
     }
@@ -1875,7 +2300,9 @@ globalThis.VK_TEAMS_QUICK_SWITCHER = (() => {
     jumpPreviousChat,
     fuzzyMatch,
     scanSidebarChats,
+    collectAllChats,
     extractStructuredText,
+    applyTapPayload,
     isEditableTarget,
   };
 })();

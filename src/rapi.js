@@ -321,6 +321,49 @@ globalThis.VK_TEAMS_RAPI = (() => {
     return res.ok ? res.results : null;
   }
 
+  async function markChatRead(sn, lastMsgId = '', { signal } = {}) {
+    if (!sn) return { ok: false, error: 'Missing chat sn' };
+    let targetId = String(lastMsgId || '').trim();
+    if (!/^\d+$/.test(targetId)) {
+      const hist = await call('getHistory', { sn, fromMsgId: -1, count: -1, patchVersion: 'init' }, { signal, timeoutMs: 6000 });
+      if (!hist.ok) return { ok: false, error: hist.message || 'Could not read chat history' };
+      const rawId = hist.results?.lastMsgId ?? hist.results?.messages?.[0]?.msgId;
+      if (rawId == null) return { ok: true };
+      targetId = String(rawId);
+    }
+    if (!/^\d+$/.test(targetId)) return { ok: false, error: 'Invalid lastMsgId' };
+    const res = await call('setDlgState', { sn }, { rawFields: `"lastRead":${targetId}`, signal, timeoutMs: 6000 });
+    return { ok: res.ok, error: res.message || null };
+  }
+
+  async function setChatMuted(sn, muted, { minutes = 0, signal } = {}) {
+    if (!sn) return { ok: false, error: 'Missing chat sn' };
+    if (muted && !minutes) {
+      // Eternal mute via WIM buddylist/Mute (same as official VK Teams clients)
+      const token = getAimsid();
+      if (!token) return { ok: false, error: 'Missing session' };
+      const { url: baseUrl, version } = resolveEndpoint();
+      const params = new URLSearchParams({ f: 'json', aimsid: token, buddy: sn, eternal: '1' });
+      try {
+        const res = await fetch(`${baseUrl}/api/v${version}/wim/buddylist/Mute?${params}`, { signal: signal ?? AbortSignal.timeout(6000) });
+        const data = await res.json().catch(() => null);
+        return { ok: res.ok && Number(data?.response?.statusCode) === 200 };
+      } catch {
+        // fallback to 30-day RAPI mute
+      }
+    }
+    const duration = muted ? Math.max(60, (minutes || 60 * 24 * 30) * 60) : 0;
+    const res = await call('contacts/mute', { sn, duration, tieCounter: Boolean(muted) }, { signal, timeoutMs: 6000 });
+    return { ok: res.ok, error: res.message || null };
+  }
+
+  async function setChatArchived(sn, archived, { signal } = {}) {
+    if (!sn) return { ok: false, error: 'Missing chat sn' };
+    const payload = archived ? { addChats: [sn] } : { delChats: [sn] };
+    const res = await call('archive/chatsModify', payload, { signal, timeoutMs: 6000 });
+    return { ok: res.ok, error: res.message || null };
+  }
+
   void loadInstanceConfig();
   scanResources();
 
@@ -333,5 +376,8 @@ globalThis.VK_TEAMS_RAPI = (() => {
     searchPeople,
     searchDialogs,
     getChatInfo,
+    markChatRead,
+    setChatMuted,
+    setChatArchived,
   };
 })();
