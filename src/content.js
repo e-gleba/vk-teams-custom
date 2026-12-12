@@ -529,6 +529,9 @@
     const chatCandidates = collectChatCandidates(message, chatId);
     const resolved = await resolveChat(messageId, chatId, chatCandidates);
     const effectiveChatId = resolved.chatId;
+    const norm = stripVariation(reaction);
+    const storedMatch = resolved.palette?.find((item) => stripVariation(item) === norm) ?? null;
+    const sendReaction = storedMatch ?? reaction;
     // The server validates the submitted palette against the stored one
     // (reaction/get returns it, zero counters included). Default: send a
     // superset - stored ∪ picked ∪ preset (no truncation); with no stored
@@ -539,10 +542,9 @@
       ? catalog
       : learnedMode === 'exact'
         ? [...(resolved.palette ?? preset)]
-        : [...new Set([...(resolved.palette ?? preset), reaction, ...preset])];
+        : [...new Set([...(resolved.palette ?? preset), sendReaction, ...preset])];
 
     const key = `${effectiveChatId}:${messageId}`;
-    const norm = stripVariation(reaction);
     const activeEmoji = getActiveReaction(message, messageId, effectiveChatId) ?? resolved.mine;
     void store.log('info', 'picker', `setReaction msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] active=${activeEmoji ?? 'none'} pills=[${existingPillEmojis(message)}] chatCandidates=[${chatCandidates.map((c) => `${c.value}(${c.source})`).join(',')}] ${messageContext(message)} attrs=${JSON.stringify(messageDataAttrs(message))} ancChat=${ancestorChatAttrs(message)} url=${(location.href ?? '').slice(0, 160)}`);
     try {
@@ -564,13 +566,13 @@
       // winning palette mode - plus the chat route for catalog wins.
       let lastRes = null;
       const attempt = async (addChat, paletteToSend, modeOnSuccess, label) => {
-        const res = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: addChat, reactions: paletteToSend, reaction });
+        const res = await rapiCall('reaction/add', `"msgId":${messageId}`, { chatId: addChat, reactions: paletteToSend, reaction: sendReaction });
         lastRes = res;
-        if (label) void store.log(res.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${label} -> code=${res.code ?? 'none'} msg="${res.message ?? ''}" emoji=${reaction} chat=${addChat} palette=[${paletteToSend.join(',')}]`);
+        if (label) void store.log(res.ok ? 'ok' : 'err', 'rapi', `reaction/add probe ${label} -> code=${res.code ?? 'none'} msg="${res.message ?? ''}" emoji=${sendReaction} chat=${addChat} palette=[${paletteToSend.join(',')}]`);
         let applied = res.ok;
         if (!applied && String(res.code) === '50000') {
           const check = await fetchMyReaction(messageId, addChat);
-          void store.log('info', 'rapi', `reaction/add ${label ? `probe ${label} ` : ''}50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${reaction}`);
+          void store.log('info', 'rapi', `reaction/add ${label ? `probe ${label} ` : ''}50000 verify: known=${check.known} mine=${check.emoji ?? 'none'} emoji=${sendReaction}`);
           applied = !check.known || (check.emoji && stripVariation(check.emoji) === norm);
         }
         if (!applied) return false;
@@ -583,7 +585,8 @@
         } else {
           rememberPaletteMode(effectiveChatId, modeOnSuccess);
         }
-        rememberReaction(key, reaction);
+        if (!resolved.palette?.length) resolvedChats.delete(`${chatId}:${messageId}`);
+        rememberReaction(key, sendReaction);
         return true;
       };
 
@@ -623,7 +626,7 @@
 
       void store.log('err', 'rapi', `reaction/add failed msg=${messageId} chat=${chatId} resolvedChat=${effectiveChatId} emoji=${reaction} palette=[${palette.join(',')}] storedPalette=[${(resolved.palette ?? []).join(',')}] code=${add.code ?? 'none'} msg="${add.message ?? ''}"`);
       const detail = !add.resOk ? `HTTP ${add.httpStatus}` : add.code ?? 'unexpected response';
-      const outsideStored = resolved.palette?.length && !resolved.palette.includes(reaction);
+      const outsideStored = resolved.palette?.length && !storedMatch;
       return `VK Teams didn’t confirm ${reaction} (${detail}).${outsideStored ? ` Only reactions from this message’s set are accepted: ${resolved.palette.join(' ')}.` : ' If this message already has reactions, try its built-in reaction picker.'}`;
     } catch (error) {
       return error?.name === 'TimeoutError'

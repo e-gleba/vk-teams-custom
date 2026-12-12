@@ -3,348 +3,1056 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>VK Teams Custom Emoji — Setup</title>
+  <title>VK Teams Custom Emoji</title>
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #f5f6f8;
-      --surface: #ffffff;
-      --surface-alt: #f7f8fa;
-      --raised: #f0f2f5;
-      --text: #1c1e21;
-      --muted: #6d7885;
-      --border: rgba(0, 0, 0, .09);
-      --border-strong: rgba(0, 0, 0, .16);
-      --accent: #0077ff;
-      --accent-hover: #0066dd;
-      --accent-soft: rgba(0, 119, 255, .11);
-      --ok: #2e9d4f;
-      --ok-soft: rgba(46, 157, 79, .12);
-      --warn: #c77700;
-      --warn-soft: rgba(199, 119, 0, .13);
-      --danger: #e64646;
-      --danger-soft: rgba(230, 70, 70, .12);
-      --shadow: 0 10px 30px rgba(0, 0, 0, .08), 0 0 0 1px rgba(0, 0, 0, .05);
+      --bg: #ffffff;
+      --sidebar-bg: #ffffff;
+      --hover: #f5f7fa;
+      --field: #f2f4f7;
+      --field-hover: #eaedf2;
+      --text: #1d2126;
+      --muted: #828c99;
+      --sep: #e6e9ee;
+      --border: #d5dce4;
+      --accent: #3584e4;
+      --accent-hover: #2874d1;
+      --accent-soft: #eef5fd;
+      --icon-bg: #f0f5fc;
+      --icon-active-bg: rgba(255, 255, 255, .2);
+      --ok: #38a852;
+      --ok-text: #247e39;
+      --ok-soft: #edf8f0;
+      --warn: #d98a00;
+      --warn-soft: #fef6e6;
+      --danger: #e04343;
+      --danger-soft: #fdeeee;
+      --radio-border: #aeb7c2;
     }
+
     @media (prefers-color-scheme: dark) {
-      :root {
-        --bg: #0b0b0c;
-        --surface: #141416;
-        --surface-alt: #1b1b1f;
-        --raised: #222226;
-        --text: #f0f1f3;
-        --muted: #8b949e;
-        --border: rgba(255, 255, 255, .1);
-        --border-strong: rgba(255, 255, 255, .18);
-        --accent: #529ef4;
-        --accent-hover: #6ab0ff;
-        --accent-soft: rgba(82, 158, 244, .18);
-        --ok: #4bb34b;
-        --ok-soft: rgba(75, 179, 75, .18);
+      :root:not([data-theme="light"]) {
+        --bg: #151d28;
+        --sidebar-bg: #121923;
+        --hover: #1d2735;
+        --field: #1e2938;
+        --field-hover: #253345;
+        --text: #edf1f5;
+        --muted: #8595a8;
+        --sep: rgba(255, 255, 255, .08);
+        --border: rgba(255, 255, 255, .14);
+        --accent: #3584e4;
+        --accent-hover: #4793ee;
+        --accent-soft: rgba(53, 132, 228, .18);
+        --icon-bg: rgba(53, 132, 228, .16);
+        --icon-active-bg: rgba(255, 255, 255, .2);
+        --ok: #4ec269;
+        --ok-text: #6cd484;
+        --ok-soft: rgba(78, 194, 105, .15);
         --warn: #f0a830;
-        --warn-soft: rgba(240, 168, 48, .18);
-        --danger: #ff5c5c;
-        --danger-soft: rgba(255, 92, 92, .16);
-        --shadow: 0 14px 36px rgba(0, 0, 0, .55), 0 0 0 1px rgba(255, 255, 255, .09);
+        --warn-soft: rgba(240, 168, 48, .16);
+        --danger: #ff6464;
+        --danger-soft: rgba(255, 100, 100, .16);
+        --radio-border: #5a6a7d;
       }
     }
-    * { box-sizing: border-box; }
+
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #151d28;
+      --sidebar-bg: #121923;
+      --hover: #1d2735;
+      --field: #1e2938;
+      --field-hover: #253345;
+      --text: #edf1f5;
+      --muted: #8595a8;
+      --sep: rgba(255, 255, 255, .08);
+      --border: rgba(255, 255, 255, .14);
+      --accent: #3584e4;
+      --accent-hover: #4793ee;
+      --accent-soft: rgba(53, 132, 228, .18);
+      --icon-bg: rgba(53, 132, 228, .16);
+      --icon-active-bg: rgba(255, 255, 255, .2);
+      --ok: #4ec269;
+      --ok-text: #6cd484;
+      --ok-soft: rgba(78, 194, 105, .15);
+      --warn: #f0a830;
+      --warn-soft: rgba(240, 168, 48, .16);
+      --danger: #ff6464;
+      --danger-soft: rgba(255, 100, 100, .16);
+      --radio-border: #5a6a7d;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
     [hidden] { display: none !important; }
+
     body {
       margin: 0;
-      min-height: 100vh;
-      display: grid;
-      place-items: start center;
-      padding: 28px 16px;
+      min-height: 100dvh;
       background: var(--bg);
       color: var(--text);
-      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
       -webkit-font-smoothing: antialiased;
+      text-rendering: optimizeLegibility;
     }
-    body[data-popup] {
-      min-height: 0;
-      width: 392px;
-      padding: 0;
-      background: var(--surface);
-      display: block;
-    }
-    .shell {
-      width: min(520px, 100%);
+
+    /* Full-page VK Teams split settings layout */
+    .app {
       display: grid;
-      gap: 14px;
-      padding: 22px;
-      border-radius: 16px;
-      background: var(--surface);
-      box-shadow: var(--shadow);
+      grid-template-columns: 244px minmax(0, 1fr);
+      min-height: 100dvh;
+      background: var(--bg);
     }
-    body[data-popup] .shell {
-      width: 100%;
-      padding: 14px;
-      border-radius: 0;
-      box-shadow: none;
-      gap: 12px;
+
+    /* Left Sidebar */
+    .sidebar {
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--sep);
+      display: flex;
+      flex-direction: column;
+      padding: 12px 0;
+      min-width: 0;
     }
-    .head { display: flex; align-items: center; gap: 12px; }
-    .head img { width: 42px; height: 42px; border-radius: 11px; flex: none; }
-    .head-text { min-width: 0; flex: 1; }
-    .head-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
-    h1 { margin: 0; font-size: 16px; font-weight: 650; }
-    h2 { margin: 0; font-size: 13px; font-weight: 600; }
-    p { margin: 0; }
-    .muted { color: var(--muted); font-size: 12px; }
-    .badge {
-      display: inline-flex;
-      align-items: center;
-      padding: 2px 7px;
-      border-radius: 999px;
-      background: var(--raised);
-      color: var(--muted);
-      font-size: 11px;
-      font-weight: 600;
-    }
-    .badge.ok { background: var(--ok-soft); color: var(--ok); }
-    .badge.accent { background: var(--accent-soft); color: var(--accent); }
-    .badge.warn { background: var(--warn-soft); color: var(--warn); }
-    .welcome {
-      display: grid;
-      gap: 6px;
-      padding: 12px 14px;
-      border-radius: 12px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(0, 119, 255, .2);
-    }
-    .welcome-title { font-size: 13.5px; font-weight: 650; color: var(--accent); }
-    .steps {
-      margin: 0;
-      padding-left: 18px;
-      display: grid;
-      gap: 2px;
-      font-size: 12.5px;
-      color: var(--text);
-    }
-    .active-pill {
+
+    .brand {
       display: flex;
       align-items: center;
-      gap: 8px;
-      padding: 8px 11px;
-      border-radius: 10px;
-      background: var(--ok-soft);
-      color: var(--ok);
-      font-size: 12.5px;
-      font-weight: 500;
-    }
-    .notice {
-      padding: 8px 10px;
-      border-radius: 10px;
-      background: var(--raised);
-      font-size: 12.5px;
-    }
-    .notice[data-kind="error"] { background: var(--danger-soft); color: var(--danger); font-weight: 500; }
-    .notice[data-kind="ok"] { background: var(--ok-soft); color: var(--ok); font-weight: 500; }
-    .card {
-      display: grid;
       gap: 10px;
-      padding: 12px;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      background: var(--surface-alt);
-    }
-    .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-    .input-row { display: flex; gap: 8px; }
-    input {
-      flex: 1;
+      padding: 6px 16px 14px;
+      border-bottom: 1px solid var(--sep);
+      margin-bottom: 8px;
       min-width: 0;
-      min-height: 36px;
-      padding: 6px 10px;
-      border: 1px solid var(--border-strong);
-      border-radius: 9px;
-      background: var(--surface);
+    }
+
+    .brand-icon {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      flex: none;
+      display: block;
+    }
+
+    .brand-text {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+    }
+
+    .brand-title {
+      font-size: 14px;
+      font-weight: 600;
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .brand-sub {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.25;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav {
+      display: grid;
+      gap: 1px;
+    }
+
+    .nav-sep {
+      height: 1px;
+      background: var(--sep);
+      margin: 8px 0;
+    }
+
+    .nav-item {
+      appearance: none;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 8px 16px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
       color: var(--text);
       font: inherit;
-      font-size: 13.5px;
+      font-size: 14px;
+      font-weight: 400;
+      text-align: left;
+      cursor: pointer;
     }
-    input:focus { outline: none; border-color: var(--accent); }
-    button, .link-btn {
+
+    .nav-item:hover:not([aria-current="page"]) {
+      background: var(--hover);
+    }
+
+    .nav-item[aria-current="page"] {
+      background: var(--accent);
+      color: #ffffff;
+    }
+
+    .nav-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      flex: none;
+      display: grid;
+      place-items: center;
+      background: var(--icon-bg);
+      color: var(--accent);
+    }
+
+    .nav-item[aria-current="page"] .nav-icon {
+      background: var(--icon-active-bg);
+      color: #ffffff;
+    }
+
+    .nav-icon svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+    }
+
+    .nav-label {
+      flex: 1;
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav-badge {
+      flex: none;
+      min-width: 20px;
+      height: 20px;
+      padding: 0 6px;
+      border-radius: 999px;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 5px;
-      min-height: 34px;
-      padding: 5px 12px;
-      border: 1px solid var(--border-strong);
-      border-radius: 9px;
-      background: var(--surface);
+      background: var(--accent-soft);
+      color: var(--accent);
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+
+    .nav-item[aria-current="page"] .nav-badge {
+      background: rgba(255, 255, 255, .24);
+      color: #ffffff;
+    }
+
+    /* Main Content Pane */
+    .main {
+      min-width: 0;
+      padding: 20px clamp(20px, 4vw, 40px) 32px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      max-width: 780px;
+    }
+
+    .popup-head {
+      display: none;
+    }
+
+    .pane {
+      display: grid;
+      gap: 20px;
+      align-content: start;
+    }
+
+    .section {
+      display: grid;
+      gap: 6px;
+    }
+
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 0 6px;
+    }
+
+    h2 {
+      margin: 0;
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+      letter-spacing: -0.005em;
+    }
+
+    .section-sub {
+      margin: 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--sep);
+    }
+
+    /* Status Banners */
+    .banner {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--ok-soft);
+      color: var(--ok-text);
+      font-size: 13px;
+      line-height: 1.35;
+    }
+
+    .banner-icon {
+      width: 18px;
+      height: 18px;
+      flex: none;
+      display: grid;
+      place-items: center;
+    }
+
+    .banner-body {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+      gap: 1px;
+    }
+
+    .banner-title {
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .banner-hint {
+      font-size: 12px;
+      opacity: .85;
+    }
+
+    .notice {
+      margin: 0;
+      padding: 9px 12px;
+      border-radius: 10px;
+      background: var(--field);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+
+    .notice[data-kind="error"] {
+      background: var(--danger-soft);
+      color: var(--danger);
+      font-weight: 500;
+    }
+
+    .notice[data-kind="ok"] {
+      background: var(--ok-soft);
+      color: var(--ok-text);
+      font-weight: 500;
+    }
+
+    /* Flat VK Teams List Rows */
+    .list {
+      display: grid;
+    }
+
+    .row-item {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 8px;
+      margin: 0 -8px;
+      border-radius: 10px;
+      min-width: 0;
+    }
+
+    .row-item:hover {
+      background: var(--hover);
+    }
+
+    .row-item[data-busy="true"] {
+      opacity: .55;
+      pointer-events: none;
+    }
+
+    .avatar {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      flex: none;
+      display: grid;
+      place-items: center;
+      background: var(--icon-bg);
+      color: var(--accent);
+      overflow: hidden;
+    }
+
+    .avatar img {
+      width: 17px;
+      height: 17px;
+      object-fit: contain;
+      display: block;
+    }
+
+    .avatar svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+    }
+
+    .row-info {
+      min-width: 0;
+      flex: 1;
+      display: grid;
+      gap: 1px;
+    }
+
+    .host {
+      font-size: 14px;
+      font-weight: 500;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .meta {
+      font-size: 12.5px;
+      color: var(--muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .meta-accent {
+      color: var(--accent);
+      font-weight: 500;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex: none;
+      background: var(--ok);
+    }
+
+    .dot.warn {
+      background: var(--warn);
+    }
+
+    .row-actions {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      flex: none;
+    }
+
+    /* VK Teams Radio Rows (Appearance) */
+    .radio-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 8px;
+      margin: 0 -8px;
+      border-radius: 10px;
+      cursor: pointer;
+    }
+
+    .radio-row:hover {
+      background: var(--hover);
+    }
+
+    .radio-text {
+      display: grid;
+      gap: 1px;
+      min-width: 0;
+    }
+
+    .radio-label {
+      font-size: 14px;
+      font-weight: 400;
+      color: var(--text);
+    }
+
+    .radio-desc {
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .radio-input {
+      appearance: none;
+      -webkit-appearance: none;
+      flex: none;
+      width: 20px;
+      height: 20px;
+      margin: 0;
+      border-radius: 50%;
+      border: 1.5px solid var(--radio-border);
+      background: transparent;
+      cursor: pointer;
+      display: grid;
+      place-items: center;
+    }
+
+    .radio-input:checked {
+      border-color: var(--accent);
+      border-width: 6px;
+      background: #ffffff;
+    }
+
+    /* Form & Inputs */
+    .form {
+      display: grid;
+      gap: 10px;
+    }
+
+    .input-group {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      gap: 8px;
+      align-items: center;
+    }
+
+    input[type="text"] {
+      width: 100%;
+      min-width: 0;
+      height: 38px;
+      padding: 0 12px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: var(--bg);
       color: var(--text);
       font: inherit;
-      font-size: 13px;
+      font-size: 14px;
+    }
+
+    input[type="text"]::placeholder {
+      color: var(--muted);
+    }
+
+    input[type="text"]:focus {
+      outline: none;
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
+    /* Buttons */
+    :where(button:not(.nav-item), .icon-link, .link-btn) {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      height: 38px;
+      padding: 0 16px;
+      border: 0;
+      border-radius: 8px;
+      background: var(--field);
+      color: var(--text);
+      font: inherit;
+      font-size: 13.5px;
       font-weight: 500;
       text-decoration: none;
       cursor: pointer;
-      transition: background-color .12s, border-color .12s, color .12s;
+      white-space: nowrap;
     }
-    button:hover:not(:disabled), .link-btn:hover { background: var(--raised); }
-    button:disabled { opacity: .5; cursor: default; }
-    .primary {
-      border-color: transparent;
+
+    :where(button:not(.nav-item), .icon-link, .link-btn):hover:not(:disabled) {
+      background: var(--field-hover);
+    }
+
+    button:disabled {
+      opacity: .5;
+      cursor: default;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .btn-primary {
       background: var(--accent);
-      color: #fff;
+      color: #ffffff;
     }
-    .primary:hover:not(:disabled) { background: var(--accent-hover); }
-    .sm { min-height: 28px; padding: 3px 10px; font-size: 12px; border-radius: 8px; }
-    .ghost {
-      border-color: transparent;
-      background: transparent;
-      color: var(--muted);
-      padding: 4px 8px;
-      min-height: 28px;
-      font-size: 12px;
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
     }
-    .ghost:hover:not(:disabled) { background: var(--raised); color: var(--text); }
-    .danger {
-      color: var(--danger);
-      border-color: transparent;
-      background: transparent;
-      padding: 4px 8px;
-      min-height: 28px;
-      font-size: 12px;
-    }
-    .danger:hover:not(:disabled) { background: var(--danger-soft); }
-    details summary {
-      cursor: pointer;
-      color: var(--muted);
-      font-size: 12px;
-      user-select: none;
-    }
-    .adv-grid {
-      display: grid;
-      grid-template-columns: 1fr 96px;
-      gap: 8px;
-      margin-top: 8px;
-    }
-    .field { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
-    .list { display: grid; gap: 7px; }
-    .item {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 9px 10px;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      background: var(--surface);
-    }
-    .item[data-highlight] {
-      border-color: rgba(0, 119, 255, .32);
-      background: var(--surface);
-    }
-    .item-left { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; }
-    .fav {
-      width: 20px;
-      height: 20px;
-      border-radius: 5px;
-      flex: none;
-      object-fit: contain;
-      background: var(--raised);
-    }
-    .item-info { min-width: 0; display: grid; gap: 1px; }
-    .item-host {
+
+    .btn-sm {
+      height: 30px;
+      padding: 0 12px;
       font-size: 13px;
-      font-weight: 600;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
+      border-radius: 8px;
     }
-    .item-meta {
-      font-size: 11.5px;
+
+    .btn-icon {
+      width: 30px;
+      height: 30px;
+      padding: 0;
+      border-radius: 50%;
+      background: transparent;
       color: var(--muted);
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
     }
-    .item-actions { display: flex; align-items: center; gap: 4px; flex: none; }
-    .empty { padding: 4px 0; text-align: center; color: var(--muted); font-size: 12.5px; }
-    .footer {
+
+    .btn-icon:hover:not(:disabled) {
+      background: var(--field);
+      color: var(--text);
+    }
+
+    .btn-icon.danger:hover:not(:disabled) {
+      background: var(--danger-soft);
+      color: var(--danger);
+    }
+
+    .btn-icon svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+    }
+
+    .link-toggle {
+      height: auto;
+      padding: 3px 4px;
+      margin: -3px -4px;
+      border-radius: 6px;
+      background: transparent;
+      color: var(--accent);
+      font-size: 13px;
+      font-weight: 500;
+      justify-self: start;
+    }
+
+    .link-toggle:hover:not(:disabled) {
+      background: var(--accent-soft);
+    }
+
+    .link-toggle svg {
+      width: 14px;
+      height: 14px;
+      transition: transform .15s ease;
+    }
+
+    .link-toggle[aria-expanded="true"] svg {
+      transform: rotate(180deg);
+    }
+
+    .drawer {
+      display: grid;
+      gap: 4px;
+      padding-top: 6px;
+    }
+
+    /* Advanced form grid */
+    .adv-fields {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 110px;
+      gap: 10px;
+    }
+
+    .field-label {
+      display: grid;
+      gap: 5px;
+      font-size: 12.5px;
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    /* About pane */
+    .about-head {
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      gap: 14px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--sep);
+    }
+
+    .about-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 12px;
+      flex: none;
+    }
+
+    .about-meta {
+      display: grid;
+      gap: 2px;
+    }
+
+    .about-name {
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .about-ver {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .about-desc {
+      margin: 0;
+      font-size: 13.5px;
+      color: var(--muted);
+      line-height: 1.55;
+      max-width: 52ch;
+    }
+
+    .about-links {
+      display: flex;
       gap: 8px;
-      padding-top: 4px;
-      border-top: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+
+    .empty-text {
+      margin: 0;
+      padding: 6px 0;
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Compact Toolbar Popup Mode (?popup=1) */
+    body[data-popup] {
+      min-height: 0;
+      width: 360px;
+    }
+
+    body[data-popup] .app {
+      display: block;
+      min-height: 0;
+    }
+
+    body[data-popup] .sidebar {
+      display: none;
+    }
+
+    body[data-popup] .main {
+      padding: 12px 14px 14px;
+      gap: 12px;
+      max-height: 540px;
+      overflow-y: auto;
+      overscroll-behavior: contain;
+      scrollbar-width: thin;
+    }
+
+    body[data-popup] .popup-head {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--sep);
+    }
+
+    body[data-popup] .pane {
+      gap: 14px;
+    }
+
+    body[data-popup] .row-item {
+      padding: 7px 6px;
+      margin: 0 -6px;
+      gap: 10px;
+    }
+
+    body[data-popup] .avatar {
+      width: 28px;
+      height: 28px;
+    }
+
+    body[data-popup] input[type="text"],
+    body[data-popup] .btn-primary:not(.btn-sm) {
+      height: 36px;
+      font-size: 13.5px;
+    }
+
+    /* Adaptive Mobile / Narrow Full Page (< 680px, e.g. Firefox Android) */
+    @media (max-width: 679px) {
+      body:not([data-popup]) .app {
+        grid-template-columns: 1fr;
+        grid-template-rows: auto 1fr;
+      }
+
+      body:not([data-popup]) .sidebar {
+        border-right: 0;
+        border-bottom: 1px solid var(--sep);
+        padding: 10px 12px 0;
+      }
+
+      body:not([data-popup]) .brand {
+        padding: 2px 4px 10px;
+        margin-bottom: 4px;
+        border-bottom: 0;
+      }
+
+      body:not([data-popup]) .nav {
+        display: flex;
+        overflow-x: auto;
+        gap: 4px;
+        scrollbar-width: none;
+      }
+
+      body:not([data-popup]) .nav::-webkit-scrollbar {
+        display: none;
+      }
+
+      body:not([data-popup]) .nav-sep {
+        display: none;
+      }
+
+      body:not([data-popup]) .nav-item {
+        width: auto;
+        flex: none;
+        padding: 8px 10px;
+        gap: 5px;
+        border-radius: 8px 8px 0 0;
+        border-bottom: 2px solid transparent;
+        font-size: 13px;
+      }
+
+      body:not([data-popup]) .nav-item[aria-current="page"] {
+        background: transparent;
+        color: var(--accent);
+        border-bottom-color: var(--accent);
+        font-weight: 600;
+      }
+
+      body:not([data-popup]) .nav-icon {
+        width: 22px;
+        height: 22px;
+        background: transparent;
+      }
+
+      body:not([data-popup]) .nav-item[aria-current="page"] .nav-icon {
+        background: transparent;
+        color: var(--accent);
+      }
+
+      body:not([data-popup]) .nav-item[aria-current="page"] .nav-badge {
+        background: var(--accent-soft);
+        color: var(--accent);
+      }
+
+      body:not([data-popup]) .main {
+        padding: 16px 16px 28px;
+      }
+    }
+
+    @media (max-width: 420px) {
+      body:not([data-popup]) .input-group,
+      body:not([data-popup]) .adv-fields {
+        grid-template-columns: 1fr;
+      }
+
+      body:not([data-popup]) .input-group button {
+        width: 100%;
+      }
+
+      body:not([data-popup]) input[type="text"],
+      body:not([data-popup]) .btn-primary:not(.btn-sm) {
+        height: 42px;
+      }
+    }
+
+    @media (pointer: coarse) {
+      .btn-sm { height: 34px; padding: 0 13px; }
+      .btn-icon { width: 34px; height: 34px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; }
     }
   </style>
 </head>
 <body>
-  <main class="shell">
-    <header class="head">
-      <img src="icon128.png" alt="">
-      <div class="head-text">
-        <div class="head-row">
-          <h1>VK Teams Custom Emoji</h1>
-          <span id="version" class="badge"></span>
+  <div class="app">
+    <aside class="sidebar" aria-label="Settings navigation">
+      <div class="brand">
+        <img class="brand-icon" src="icon128.png" alt="">
+        <div class="brand-text">
+          <span class="brand-title">VK Teams Emoji</span>
+          <span id="sidebar-version" class="brand-sub"></span>
         </div>
-        <p class="muted">Connect any VK Teams / VK Workspace server</p>
       </div>
-      <button id="open-tab" class="ghost" type="button" title="Open full setup window" hidden>Full page ↗</button>
-    </header>
+      <nav class="nav">
+        <button id="nav-servers" class="nav-item" type="button" data-view="servers" aria-current="page">
+          <span id="nav-icon-servers" class="nav-icon" aria-hidden="true"></span>
+          <span class="nav-label">Servers</span>
+          <span id="nav-servers-badge" class="nav-badge" hidden>0</span>
+        </button>
+        <button id="nav-appearance" class="nav-item" type="button" data-view="appearance">
+          <span id="nav-icon-appearance" class="nav-icon" aria-hidden="true"></span>
+          <span class="nav-label">Appearance</span>
+        </button>
+        <div class="nav-sep" role="separator"></div>
+        <button id="nav-advanced" class="nav-item" type="button" data-view="advanced">
+          <span id="nav-icon-advanced" class="nav-icon" aria-hidden="true"></span>
+          <span class="nav-label">Advanced</span>
+        </button>
+        <button id="nav-about" class="nav-item" type="button" data-view="about">
+          <span id="nav-icon-about" class="nav-icon" aria-hidden="true"></span>
+          <span class="nav-label">About</span>
+        </button>
+      </nav>
+    </aside>
 
-    <section id="welcome" class="welcome" hidden>
-      <p class="welcome-title">Quick setup — connect your VK Teams server</p>
-      <ol class="steps">
-        <li>Click <strong>Enable</strong> on a detected VK Teams tab below, or paste your server URL.</li>
-        <li>Approve access for that site — the emoji reaction button appears in chat immediately.</li>
-      </ol>
-    </section>
-
-    <div id="active-tab-pill" class="active-pill" hidden></div>
-    <p id="notice" class="notice" role="status" hidden></p>
-
-    <section id="detected-card" class="card" hidden>
-      <div class="row">
-        <div class="head-row">
-          <h2>Suggested VK Teams tabs</h2>
-          <span id="detected-badge" class="badge accent">0</span>
+    <main class="main">
+      <header class="popup-head">
+        <img class="brand-icon" src="icon128.png" alt="">
+        <div class="brand-text">
+          <span class="brand-title">VK Teams Custom Emoji</span>
+          <span class="brand-sub">Custom emoji reactions</span>
         </div>
-        <button id="rescan" class="ghost" type="button" title="Rescan open tabs">↻ Rescan</button>
+        <button id="open-tab" class="btn-icon" type="button" title="Open settings" aria-label="Open settings"></button>
+      </header>
+
+      <div id="active-banner" class="banner" hidden>
+        <span id="active-banner-icon" class="banner-icon" aria-hidden="true"></span>
+        <div class="banner-body">
+          <span id="active-banner-title" class="banner-title"></span>
+          <span class="banner-hint">Hover a message in chat and click the smiley icon</span>
+        </div>
       </div>
-      <div id="suggested-tabs" class="list"></div>
-    </section>
 
-    <section class="card">
-      <h2>Add server</h2>
-      <form id="add-form" class="card" style="padding:0;border:0;background:transparent">
-        <div class="input-row">
-          <input id="web-url" type="text" placeholder="https://webim.company.com" autocomplete="url" spellcheck="false" required>
-          <button id="connect" class="primary" type="submit">Connect</button>
-        </div>
-        <p id="derived-hint" class="muted">Paste your VK Teams web address — API URL and version are auto-detected.</p>
-        <details id="other-tabs-box" hidden>
-          <summary id="other-tabs-summary">Pick from open tabs</summary>
-          <div id="other-tabs" class="list" style="margin-top:8px"></div>
-        </details>
-        <details>
-          <summary>Advanced: custom API URL &amp; version (optional)</summary>
-          <div class="adv-grid">
-            <label class="field">API URL (auto-detected if blank)<input id="api-url" type="text" placeholder="https://u.company.com" spellcheck="false"></label>
-            <label class="field">Version<input id="api-version" type="text" placeholder="auto" inputmode="numeric" maxlength="6"></label>
+      <p id="notice" class="notice" role="status" aria-live="polite" hidden></p>
+
+      <!-- Servers view (default; also the sole view in popup mode) -->
+      <div id="view-servers" class="pane">
+        <section id="detected-section" class="section" aria-labelledby="detected-heading" hidden>
+          <div class="section-head">
+            <h2 id="detected-heading">Detected VK Teams</h2>
           </div>
-        </details>
-      </form>
-    </section>
+          <div id="suggested-tabs" class="list"></div>
+        </section>
 
-    <section class="card">
-      <div class="row">
-        <h2>Connected servers</h2>
-        <span id="count-badge" class="badge">0</span>
+        <div id="sep-detected" class="divider" hidden></div>
+
+        <section id="connected-section" class="section" aria-labelledby="connected-heading" hidden>
+          <div class="section-head">
+            <h2 id="connected-heading">Connected servers</h2>
+          </div>
+          <div id="instances" class="list"></div>
+        </section>
+
+        <div id="sep-connected" class="divider" hidden></div>
+
+        <section class="section" aria-labelledby="add-heading">
+          <div class="section-head">
+            <h2 id="add-heading">Add server</h2>
+          </div>
+          <form id="add-form" class="form" novalidate>
+            <div class="input-group">
+              <input id="web-url" type="text" placeholder="webim.company.com" autocomplete="url" inputmode="url" spellcheck="false" aria-label="VK Teams server address" required>
+              <button id="connect" class="btn-primary" type="submit">Connect</button>
+            </div>
+            <button id="toggle-tabs" class="link-toggle" type="button" aria-expanded="false" aria-controls="other-tabs-drawer" hidden>
+              <span id="toggle-tabs-label">Pick from open tabs</span>
+            </button>
+            <div id="other-tabs-drawer" class="drawer" hidden>
+              <div id="other-tabs" class="list"></div>
+            </div>
+          </form>
+        </section>
       </div>
-      <div id="instances" class="list"></div>
-      <p id="empty" class="empty">No servers connected yet. Enable a detected tab or paste your VK Teams URL above.</p>
-    </section>
 
-    <footer class="footer">
-      <span id="cache-status" class="muted">Checking emoji cache…</span>
-      <button id="sync-emoji" class="ghost" type="button">Update emojis</button>
-    </footer>
-  </main>
+      <!-- Appearance view (matches VK Teams Settings -> Appearance) -->
+      <div id="view-appearance" class="pane" hidden>
+        <section class="section" aria-labelledby="themes-heading">
+          <div class="section-head">
+            <h2 id="themes-heading">Themes</h2>
+          </div>
+          <div class="list" role="radiogroup" aria-labelledby="themes-heading">
+            <label class="radio-row">
+              <span class="radio-text">
+                <span class="radio-label">System</span>
+                <span class="radio-desc">Follow browser appearance</span>
+              </span>
+              <input class="radio-input" type="radio" name="theme" value="system" checked>
+            </label>
+            <label class="radio-row">
+              <span class="radio-text">
+                <span class="radio-label">Default</span>
+              </span>
+              <input class="radio-input" type="radio" name="theme" value="light">
+            </label>
+            <label class="radio-row">
+              <span class="radio-text">
+                <span class="radio-label">Dark blue</span>
+              </span>
+              <input class="radio-input" type="radio" name="theme" value="dark">
+            </label>
+          </div>
+        </section>
+      </div>
+
+      <!-- Advanced view (power users: custom API URL & version override) -->
+      <div id="view-advanced" class="pane" hidden>
+        <section class="section" aria-labelledby="adv-heading">
+          <div class="section-head">
+            <h2 id="adv-heading">Connect with custom API</h2>
+          </div>
+          <p class="section-sub">Only needed for self-hosted servers where the API endpoint cannot be auto-detected.</p>
+          <form id="adv-form" class="form" novalidate>
+            <label class="field-label">
+              VK Teams web address
+              <input id="adv-web-url" type="text" placeholder="https://webim.company.com" inputmode="url" spellcheck="false" required>
+            </label>
+            <div class="adv-fields">
+              <label class="field-label">
+                API URL (optional)
+                <input id="adv-api-url" type="text" placeholder="https://u.company.com" inputmode="url" spellcheck="false">
+              </label>
+              <label class="field-label">
+                API version
+                <input id="adv-api-version" type="text" placeholder="auto" inputmode="numeric" maxlength="6">
+              </label>
+            </div>
+            <div>
+              <button id="adv-connect" class="btn-primary" type="submit">Save &amp; connect</button>
+            </div>
+          </form>
+        </section>
+
+        <div class="divider"></div>
+
+        <section class="section" aria-labelledby="endpoints-heading">
+          <div class="section-head">
+            <h2 id="endpoints-heading">Detected API endpoints</h2>
+          </div>
+          <div id="adv-endpoints" class="list"></div>
+          <p id="adv-empty" class="empty-text">No servers connected yet.</p>
+        </section>
+      </div>
+
+      <!-- About view -->
+      <div id="view-about" class="pane" hidden>
+        <div class="about-head">
+          <img class="about-icon" src="icon128.png" alt="">
+          <div class="about-meta">
+            <span class="about-name">VK Teams Custom Emoji</span>
+            <span id="about-version" class="about-ver"></span>
+          </div>
+        </div>
+        <p class="about-desc">
+          React to messages in VK Teams / VK Workspace web with any Unicode emoji.
+          Site access is granted only for servers you explicitly connect — zero tracking, zero external accounts.
+        </p>
+        <div class="about-links">
+          <a class="link-btn" href="https://github.com/e-gleba/vk-teams-custom" target="_blank" rel="noopener">GitHub repository</a>
+        </div>
+      </div>
+    </main>
+  </div>
   <script src="setup.js"></script>
 </body>
 </html>
